@@ -9,6 +9,8 @@ requests and evidence written against it stay valid and byte-identical.
 Versions
   mlsys-agent-catalog-v1   RX9070XT only.
   mlsys-agent-catalog-v2   adds RTX5080 (v1's device and model support are unchanged).
+  mlsys-agent-catalog-v3   adds the measured Ryzen AI MAX+ 395 edge device (v1/v2
+                           device and model support are unchanged).
 """
 
 from dataclasses import asdict
@@ -17,10 +19,21 @@ from .qwen3 import model_from_qwen3_config
 from .schema import DeviceSpec, ModelSpec, SimulationError
 
 
-CATALOG_VERSION = "mlsys-agent-catalog-v2"  # the version this service publishes
+CATALOG_VERSION = "mlsys-agent-catalog-v3"  # the version this service publishes
 HARDWARE_BY_CATALOG_VERSION = {
     "mlsys-agent-catalog-v1": ("rx9070xt",),
     "mlsys-agent-catalog-v2": ("rx9070xt", "rtx5080"),
+    "mlsys-agent-catalog-v3": ("rx9070xt", "rtx5080", "ryzen-ai-max-395"),
+}
+_HARDWARE_EVIDENCE = {
+    "rx9070xt": "course_nominal",
+    "rtx5080": "vendor_nominal",
+    "ryzen-ai-max-395": "measured_phase0_20261202",
+}
+_HARDWARE_INTRODUCED = {
+    "rx9070xt": "mlsys-agent-catalog-v1",
+    "rtx5080": "mlsys-agent-catalog-v2",
+    "ryzen-ai-max-395": "mlsys-agent-catalog-v3",
 }
 MODEL_REVISION = "course-7df2dae493eb-geometry"
 MAX_CONTEXT_TOKENS = 40960
@@ -35,6 +48,7 @@ _HARDWARE_SOURCE = ("https://github.com/amdjiahangpan/hello-mlsys/blob/"
 # which is NOT used: like the RX9070XT's 195, the declared rate is the dense matrix rate a BF16 inference engine gets).
 _RTX5080_SOURCE = ("https://images.nvidia.com/aem-dam/Solutions/geforce/blackwell/"
                    "nvidia-rtx-blackwell-gpu-architecture.pdf")
+_RYZEN395_PHASE0_SOURCE = "packages/simulator/docs/ryzen-ai-max-395-20261202/phase0/README.md"
 _DEVICES = {
     # id: (display name, memory GiB, dense BF16 TFLOPS, memory GB/s, declaration, source)
     "rx9070xt": ("RX9070XT · course nominal", 16, 195.0, 640.0,
@@ -42,6 +56,13 @@ _DEVICES = {
     "rtx5080": ("RTX5080 · vendor nominal", 16, 112.6, 960.0,
                 "NVIDIA RTX Blackwell whitepaper v1.1 Table 4: 16 GB GDDR7, 960 GB/s, "
                 "BF16 tensor (FP32 accumulate) 112.6 TFLOPS dense", _RTX5080_SOURCE),
+    # The Ryzen AI MAX+ 395 rates are the 2026-12-02 phase-0 microbenchmarks on a
+    # 20-CU gfx1151 unit: 117.19 GiB iGPU-visible GTT over 128 GiB unified
+    # LPDDR5X, 210 GB/s device-to-device copy, and 24 TFLOPS sustained FP16.
+    "ryzen-ai-max-395": ("Ryzen AI MAX+ 395 (gfx1151, 20 CU, unified LPDDR5X)",
+                         117.1875, 24.0, 210.0,
+                         "amdgpu GTT 120000 MiB (117.19 GiB) visible to the iGPU",
+                         _RYZEN395_PHASE0_SOURCE),
 }
 _GEOMETRIES = (
     ("qwen3-0.6b", "Qwen3-0.6B", 28, 1024, 3072, 16, 8),
@@ -101,8 +122,8 @@ def resolve_agent_device(hardware_id: str, device_id: str, catalog_version: str 
             or len(device_id) > 256 or any(ord(char) < 32 for char in device_id)):
         raise SimulationError("INVALID_DEVICE_ID", "infra device ID must be bounded nonempty text")
     name, memory_gib, tflops, bandwidth, _, _ = _DEVICES[hardware_id]
-    return DeviceSpec(id=device_id, name=name, memory_bytes=memory_gib * 1024**3, compute_tflops=tflops,
-                      memory_bandwidth_gbps=bandwidth)
+    return DeviceSpec(id=device_id, name=name, memory_bytes=int(memory_gib * 1024**3),
+                      compute_tflops=tflops, memory_bandwidth_gbps=bandwidth)
 
 
 def get_agent_catalog() -> dict:
@@ -126,11 +147,10 @@ def get_agent_catalog() -> dict:
         hardware.append({"id": hardware_id, "name": name, "capacity_bytes": device.memory_bytes,
                          "compute_tflops": device.compute_tflops,
                          "memory_bandwidth_gbps": device.memory_bandwidth_gbps,
-                         "evidence": "course_nominal" if hardware_id == "rx9070xt" else "vendor_nominal",
-                         "source": {"kind": "course_nominal" if hardware_id == "rx9070xt" else "vendor_nominal",
+                         "evidence": _HARDWARE_EVIDENCE[hardware_id],
+                         "source": {"kind": _HARDWARE_EVIDENCE[hardware_id],
                                     "reference": source, "capacity_declaration": declaration},
-                         "since_catalog_version": "mlsys-agent-catalog-v1" if hardware_id == "rx9070xt"
-                         else "mlsys-agent-catalog-v2"})
+                         "since_catalog_version": _HARDWARE_INTRODUCED[hardware_id]})
     return {
         "schema": "mlsys.agent.catalog.v1", "catalog_version": CATALOG_VERSION,
         "supported_catalog_versions": sorted(HARDWARE_BY_CATALOG_VERSION),

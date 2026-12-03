@@ -72,8 +72,41 @@ class AgentCatalogTests(unittest.TestCase):
         self.assertEqual(catalog["calibration"]["kind"], "uncalibrated")
         self.assertIsNone(catalog["calibration"]["in_domain"])
 
+    def test_ryzen_ai_max_395_resolves_to_measured_phase0_rates(self):
+        device = resolve_agent_device("ryzen-ai-max-395", "apex-395-4/gpu0")
+        self.assertEqual(device.id, "apex-395-4/gpu0")
+        self.assertEqual(device.memory_bytes, 125829120000)
+        self.assertEqual(device.compute_tflops, 24.0)
+        self.assertEqual(device.memory_bandwidth_gbps, 210.0)
+        catalog = get_agent_catalog()
+        entries = {item["id"]: item for item in catalog["hardware"]}
+        self.assertEqual(
+            set(entries),
+            {"rx9070xt", "rtx5080", "ryzen-ai-max-395"},
+        )
+        self.assertEqual(catalog["hardware"][0]["id"], "rx9070xt")
+        self.assertEqual(entries["ryzen-ai-max-395"]["evidence"], "measured_phase0_20261202")
+        self.assertEqual(entries["ryzen-ai-max-395"]["capacity_bytes"], 125829120000)
+        self.assertEqual(entries["ryzen-ai-max-395"]["since_catalog_version"],
+                         "mlsys-agent-catalog-v3")
+        json.dumps(catalog, allow_nan=False)
+
+    def test_catalog_version_domains_do_not_reach_into_later_devices(self):
+        legacy = resolve_agent_device("rx9070xt", "gpu0", "mlsys-agent-catalog-v1")
+        self.assertEqual(legacy.memory_bytes, 16 * 1024**3)
+        self.assertEqual(legacy.compute_tflops, 195)
+        self.assertEqual(legacy.memory_bandwidth_gbps, 640)
+        self.assert_code("UNKNOWN_HARDWARE_ID", resolve_agent_device,
+                         "rtx5080", "gpu0", "mlsys-agent-catalog-v1")
+        self.assert_code("UNKNOWN_HARDWARE_ID", resolve_agent_device,
+                         "ryzen-ai-max-395", "gpu0", "mlsys-agent-catalog-v1")
+        self.assert_code("UNKNOWN_HARDWARE_ID", resolve_agent_device,
+                         "ryzen-ai-max-395", "gpu0", "mlsys-agent-catalog-v2")
+        for version in ("mlsys-agent-catalog-v1", "mlsys-agent-catalog-v2", CATALOG_VERSION):
+            validate_agent_catalog_version(version)
+
     def test_unconfirmed_hardware_and_device_identifiers_fail_explicitly(self):
-        for identity in ("w7900d", "rx7900xtx", "RX9070XT", None, {}):
+        for identity in ("w7900d", "rx7900xtx", "RX9070XT", "ryzen-ai-max-396", None, {}):
             self.assert_code("UNKNOWN_HARDWARE_ID", resolve_agent_device, identity, "gpu0")
         for identity in ("", " gpu0", "gpu0\n", True, None, "x" * 257):
             self.assert_code("INVALID_DEVICE_ID", resolve_agent_device, "rx9070xt", identity)

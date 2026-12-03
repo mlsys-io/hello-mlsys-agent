@@ -67,6 +67,11 @@ def _experiment_inputs(manifest: dict, path: Path, experiment: Any) -> None:
                 strategy, strategy_root = _read(referenced), referenced.parent
             if name == "execution":
                 execution, execution_root = _read(referenced), referenced.parent
+    hardware = original.get("hardware")
+    if isinstance(hardware, str):
+        _record_input(manifest, path.parent / hardware)
+    elif isinstance(hardware, dict) and isinstance(hardware.get("path"), str):
+        _record_input(manifest, path.parent / hardware["path"])
     if isinstance(strategy, dict) and isinstance(strategy.get("model"), str):
         _record_input(manifest, strategy_root / strategy["model"])
     if isinstance(execution, dict) and isinstance(execution.get("warmup"), str):

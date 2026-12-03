@@ -65,7 +65,8 @@ Explicit scalar values in the experiment's `infra`/`calibration` override file
 defaults. Existing section-file references and strategy-relative model paths
 continue to work. A hardware bundle requires `backend: analytical` after
 merging. The resolved experiment is serialized with ordinary inline fields,
-so its numerical parameters remain usable on the original simulator.
+so its numerical parameters remain usable on the original simulator. The CLI
+run manifest records the hardware file path and SHA256 with its other inputs.
 
 The pre-existing Python `experiment_from_dict` API accepts only resolved inline
 experiments; use `load_experiment` to resolve file references. No new field is

@@ -1,0 +1,146 @@
+{
+  "scope": "Independent stage validation; fixed existing compute coefficients; change communication only",
+  "source_sha256": "5e13b15dd67014b1652425479a0162200fb28e96e00815e3577b7fed08142bba",
+  "rows": [
+    {
+      "layout": "tp1",
+      "phase": "prefill",
+      "n": 48,
+      "shared_mape_percent": 18.631034680726838,
+      "world_size_mape_percent": 18.631034680726838
+    },
+    {
+      "layout": "tp1",
+      "phase": "decode",
+      "n": 336,
+      "shared_mape_percent": 24.787370325080364,
+      "world_size_mape_percent": 24.787370325080364
+    },
+    {
+      "layout": "tp2-local",
+      "phase": "prefill",
+      "n": 48,
+      "shared_mape_percent": 24.36672895857475,
+      "world_size_mape_percent": 15.603501807360054
+    },
+    {
+      "layout": "tp2-local",
+      "phase": "decode",
+      "n": 336,
+      "shared_mape_percent": 40.84767886653906,
+      "world_size_mape_percent": 12.229062182658554
+    },
+    {
+      "layout": "tp2-cross",
+      "phase": "prefill",
+      "n": 48,
+      "shared_mape_percent": 24.834293422936796,
+      "world_size_mape_percent": 16.162511594232036
+    },
+    {
+      "layout": "tp2-cross",
+      "phase": "decode",
+      "n": 336,
+      "shared_mape_percent": 42.46267820564963,
+      "world_size_mape_percent": 10.963458318083227
+    },
+    {
+      "layout": "tp4",
+      "phase": "prefill",
+      "n": 48,
+      "shared_mape_percent": 28.930767225279286,
+      "world_size_mape_percent": 17.161073858059634
+    },
+    {
+      "layout": "tp4",
+      "phase": "decode",
+      "n": 336,
+      "shared_mape_percent": 60.04121358383769,
+      "world_size_mape_percent": 18.123451403982923
+    },
+    {
+      "layout": "pp2-local",
+      "phase": "prefill",
+      "n": 96,
+      "shared_mape_percent": 19.14269412495044,
+      "world_size_mape_percent": 19.14269412495044
+    },
+    {
+      "layout": "pp2-local",
+      "phase": "decode",
+      "n": 672,
+      "shared_mape_percent": 15.285900794852664,
+      "world_size_mape_percent": 15.285900794852664
+    },
+    {
+      "layout": "pp2-cross",
+      "phase": "prefill",
+      "n": 96,
+      "shared_mape_percent": 19.392888498912253,
+      "world_size_mape_percent": 19.392888498912253
+    },
+    {
+      "layout": "pp2-cross",
+      "phase": "decode",
+      "n": 672,
+      "shared_mape_percent": 15.534749921696466,
+      "world_size_mape_percent": 15.534749921696466
+    },
+    {
+      "layout": "pp4",
+      "phase": "prefill",
+      "n": 192,
+      "shared_mape_percent": 20.9791776009326,
+      "world_size_mape_percent": 20.9791776009326
+    },
+    {
+      "layout": "pp4",
+      "phase": "decode",
+      "n": 1344,
+      "shared_mape_percent": 13.201262940398454,
+      "world_size_mape_percent": 13.201262940398454
+    },
+    {
+      "layout": "tp2-pp2",
+      "phase": "prefill",
+      "n": 96,
+      "shared_mape_percent": 26.062145178534152,
+      "world_size_mape_percent": 17.441552606306097
+    },
+    {
+      "layout": "tp2-pp2",
+      "phase": "decode",
+      "n": 672,
+      "shared_mape_percent": 47.928052437920634,
+      "world_size_mape_percent": 16.24046880964535
+    },
+    {
+      "layout": "tp4-pp2",
+      "phase": "prefill",
+      "n": 96,
+      "shared_mape_percent": 29.51873897937239,
+      "world_size_mape_percent": 18.034726930288077
+    },
+    {
+      "layout": "tp4-pp2",
+      "phase": "decode",
+      "n": 672,
+      "shared_mape_percent": 65.23170852081945,
+      "world_size_mape_percent": 28.727374208789385
+    },
+    {
+      "layout": "tp2-pp4",
+      "phase": "prefill",
+      "n": 192,
+      "shared_mape_percent": 29.187566922820427,
+      "world_size_mape_percent": 21.478147102829794
+    },
+    {
+      "layout": "tp2-pp4",
+      "phase": "decode",
+      "n": 1344,
+      "shared_mape_percent": 58.76859623302178,
+      "world_size_mape_percent": 33.59441155720376
+    }
+  ]
+}

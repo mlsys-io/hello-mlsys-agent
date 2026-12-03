@@ -1,5 +1,6 @@
 """A hardware reference expands to the existing analytical experiment contract."""
 from copy import deepcopy
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -10,8 +11,10 @@ import unittest
 
 from mlsys_sim.config import experiment_from_dict, load_experiment
 from mlsys_sim.engine import simulate
-from mlsys_sim.schema import SimulationError
+from mlsys_sim.schema import CommunicationCostSpec, SimulationError
 from mlsys_sim.serialization import experiment_dict
+from mlsys_sim.performance import AnalyticalModel
+from mlsys_sim.pp_transport import estimate_pipeline_transfer
 
 
 class HardwareConfigTests(unittest.TestCase):
@@ -113,6 +116,41 @@ class HardwareConfigTests(unittest.TestCase):
             bundle['infra']['devices'] = devices
             with self.assertRaises(SimulationError):
                 self.load(dict(self.mapping, hardware=dict(path='hardware/device.json', device_ids=['g0'])), bundle)
+
+    def test_world_size_communication_selects_exact_primitive(self):
+        exp = self.load()
+        costs = (CommunicationCostSpec('allreduce', 2, 10, 20),
+                 CommunicationCostSpec('allgather', 2, 20, 40),
+                 CommunicationCostSpec('p2p', 2, 30, 60))
+        modified = replace(exp, infra=replace(exp.infra, communication_costs=costs))
+        estimate = AnalyticalModel(modified).estimate_step('decode', [1], [32])
+        breakdown = estimate.breakdown['communication']
+        payload = breakdown['allreduce_payload_bytes']
+        expected_reduce = 2 * modified.strategy.model.num_layers * (2 * 10 / 1000 + payload / (20 * 1e6))
+        self.assertAlmostEqual(breakdown['allreduce_ms'], expected_reduce)
+        self.assertAlmostEqual(breakdown['logits_allgather_ms'], 20 / 1000 +
+                               .5 * modified.strategy.model.vocab_size * 2 / (40 * 1e6))
+        pp = replace(modified, strategy=replace(modified.strategy, tensor_parallel_size=1,
+                                                pipeline_parallel_size=2))
+        transfer = estimate_pipeline_transfer(pp, [1], stage_index=0)
+        expected_p2p = 30 / 1000 + pp.strategy.model.hidden_size * pp.strategy.model.activation_bytes / (60 * 1e6)
+        self.assertAlmostEqual(transfer['duration_ms'], expected_p2p)
+
+    def test_missing_world_size_entry_rejected_instead_of_fallback(self):
+        exp = self.load()
+        only_p2p = replace(exp, infra=replace(exp.infra, communication_costs=(
+            CommunicationCostSpec('p2p', 2, 30, 60),)))
+        with self.assertRaises(SimulationError) as caught:
+            AnalyticalModel(only_p2p).estimate_step('decode', [1], [32])
+        self.assertEqual(caught.exception.code, 'OUT_OF_COMMUNICATION_CALIBRATION_DOMAIN')
+        self.assertNotIn('communication_costs', experiment_dict(exp)['infra'])
+
+    def test_duplicate_world_size_costs_rejected(self):
+        bundle = deepcopy(self.bundle)
+        bundle['infra']['communication_costs'] = [dict(primitive='allreduce', world_size=2,
+                                                       latency_us=1, bandwidth_gbps=20)] * 2
+        with self.assertRaises(SimulationError):
+            self.load(bundle=bundle)
 
 
 if __name__ == '__main__':

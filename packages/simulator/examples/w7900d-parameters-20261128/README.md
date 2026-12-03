@@ -13,6 +13,27 @@ python -m mlsys_sim simulate --experiment examples/w7900d-parameters-20261128/ba
 
 The `hardware` reference is resolved by `load_experiment` and expands to the existing `infra` and `calibration` fields. `hardware.device_ids` sets the exact GPU order. See [the configuration contract](../../docs/hardware-parameters.md). CPU replay needs no GPU, model weights, NumPy or SciPy.
 
+An optional [world-size hardware file](hardware/w7900d-world-size.json) uses
+separate alpha-beta coefficients for P2P2, AllReduce2/4 and AllGather2/4,
+selected by operation and participating ranks. TP1 local collectives cost zero.
+Run [world-size-experiment.json](world-size-experiment.json) with the same
+strategy and workload to select it:
+
+```sh
+python -m mlsys_sim simulate --experiment examples/w7900d-parameters-20261128/world-size-experiment.json --out runs/w7900d-world-size
+```
+
+The [communication validation](communication-validation.json) compares the new
+coefficients with the original and shared-pair fits on independent primitive
+measurements. The [stage comparison](stage-communication-comparison.json)
+holds the existing compute coefficients fixed and changes only communication.
+TP2/TP4 and mixed-layout stage MAPE improves on these records. Pure PP stage
+times are unchanged because PP transfer is accounted outside the stage estimate;
+end-to-end throughput accuracy has not been re-evaluated.
+For example, TP4 decode MAPE falls from 60.04% to 18.12%, and TP2 x PP2
+decode from 47.93% to 16.24%. These are retrospective checks on the same
+frozen capture; the independent cohort was previously inspected.
+
 ## Fit and validation
 
 The six fitted values are: link latency 52.4503 µs (original 5), link bandwidth 22.1410 GB/s (20), compute efficiency 1.0 (0.5), memory bandwidth efficiency 0.472283 (0.5), launch overhead approximately zero (2 µs), and framework overhead approximately zero (5 µs). Device specifications were held fixed. One communication pair is shared by all operations and placements; one set of execution coefficients is shared by all layouts and phases.

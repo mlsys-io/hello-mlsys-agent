@@ -61,16 +61,26 @@ fields shown above; stage tables and runtime cost catalogs do not belong in a
 hardware bundle. Unknown fields and invalid values are rejected. Metadata is
 descriptive provenance, not a model-compatibility or accuracy certification.
 
+`infra.communication_costs` may provide analytical latency/bandwidth pairs by
+`primitive` (`p2p`, `allreduce`, `allgather`) and `world_size` (2 or 4). TP1 has
+zero local collective cost. Each listed pair keeps the existing alpha-beta
+formula; missing pairs fail rather than use the global fallback. When the list
+is absent, legacy `link_latency_us` and `link_bandwidth_gbps` remain in use.
+The optional W7900D world-size hardware file includes fitted pairs for P2P2,
+AllReduce2/4 and AllGather2/4. The single pair per operation/rank count still does not capture
+individual physical placements or shared-fabric contention.
+
 Explicit scalar values in the experiment's `infra`/`calibration` override file
 defaults. Existing section-file references and strategy-relative model paths
 continue to work. A hardware bundle requires `backend: analytical` after
 merging. The resolved experiment is serialized with ordinary inline fields,
-so its numerical parameters remain usable on the original simulator. The CLI
+so its numerical parameters remain usable on this simulator. The CLI
 run manifest records the hardware file path and SHA256 with its other inputs.
 
 The pre-existing Python `experiment_from_dict` API accepts only resolved inline
-experiments; use `load_experiment` to resolve file references. No new field is
-added to the dataclass or the inline API contract.
+experiments; use `load_experiment` to resolve file references. The optional
+`infra.communication_costs` field is available in resolved inline experiments
+and hardware bundles.
 
 The [W7900D fit](../examples/w7900d-parameters-20261128/README.md) is an
 experimental fit to one model/runtime dataset. Changing a model is allowed by

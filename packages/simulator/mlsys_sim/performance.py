@@ -6,6 +6,7 @@ from typing import Any
 
 from .batching import batch_members
 from .config import validate_experiment
+from .communication_costs import coefficients
 from .layout import layer_parameters, local_kv_heads, materialized_weight_workspace_bytes, stage_layer_counts
 from .pp_transport import estimate_pipeline_transfer
 from .schema import Experiment, SimulationError, StepEstimate
@@ -200,13 +201,15 @@ class AnalyticalModel:
             output_bytes += batch * model.vocab_size * model.activation_bytes / tp
         output = macro(output_flops, output_bytes, 1 if output_bytes else 0)
         payload = tokens * model.hidden_size * model.activation_bytes
+        allreduce_latency, allreduce_bandwidth = coefficients(infra, "allreduce", tp)
         collective_ms = 2 * layers * ring_allreduce_ms(
-            tp, payload, infra.link_bandwidth_gbps, infra.link_latency_us)
+            tp, payload, allreduce_bandwidth, allreduce_latency)
         logits_gather_ms = 0.0
         if stage_index == len(counts) - 1:
+            gather_latency, gather_bandwidth = coefficients(infra, "allgather", tp)
             logits_gather_ms = _allgather_ms(
                 tp, batch * model.vocab_size * model.activation_bytes,
-                infra.link_bandwidth_gbps, infra.link_latency_us)
+                gather_bandwidth, gather_latency)
         framework_ms = profile.framework_overhead_us / 1000 if stage_index == 0 else 0.0
         breakdown = {"linear": linear, "attention": attention, "misc": misc,
                      "embedding_and_output": output,

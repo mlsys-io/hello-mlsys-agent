@@ -50,11 +50,20 @@ class DeviceSpec:
 
 
 @dataclass(frozen=True)
+class CommunicationCostSpec:
+    primitive: str
+    world_size: int
+    latency_us: float
+    bandwidth_gbps: float
+
+
+@dataclass(frozen=True)
 class InfraSpec:
     devices: tuple[DeviceSpec, ...] = field(default_factory=lambda: (DeviceSpec(),))
     link_bandwidth_gbps: float = 20.0
     link_latency_us: float = 5.0
     topology: str = "single-node-uncontended"
+    communication_costs: tuple[CommunicationCostSpec, ...] = ()
 
 
 @dataclass(frozen=True)

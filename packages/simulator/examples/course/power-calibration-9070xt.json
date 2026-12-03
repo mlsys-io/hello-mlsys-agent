@@ -1,0 +1,33 @@
+{
+  "e_byte_j": 1.8939375942101165e-09,
+  "e_flop_j": 3.993189223651452e-12,
+  "fit": {
+    "n_points": 2,
+    "residual_j_max": 1.1368683772161603e-13,
+    "residual_rel_max": 3.795837041295476e-16
+  },
+  "fitted_from": [
+    {
+      "bytes_memory_bound": 158138262272.0,
+      "config_id": "cfit_isl256_osl128",
+      "flops_compute_bound": 0.0,
+      "measured_net_j": 299.504
+    },
+    {
+      "bytes_memory_bound": 184837628672.0,
+      "config_id": "cfit_isl2048_osl128",
+      "flops_compute_bound": 2285157482496.0,
+      "measured_net_j": 359.196
+    }
+  ],
+  "protocol": "hello_mlsys_ch2_power_model_v1",
+  "provenance": {
+    "compute_tflops": 195.0,
+    "device_id": "rx9070xt",
+    "device_name": "RX9070XT \u00b7 course nominal",
+    "idle_power_w": 15.0,
+    "memory_bandwidth_gbps": 640.0,
+    "power_w": 304.0
+  },
+  "source": "calibrated"
+}

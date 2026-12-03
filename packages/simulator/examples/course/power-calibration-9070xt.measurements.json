@@ -1,0 +1,59 @@
+{
+  "schema": "hello_mlsys_ch2_power_measurement_v1",
+  "description": "Measured net (idle-subtracted) GPU-package energy per request on the RX 9070 XT, batch-1 sequential serving. Two configurations fit the power calibration; the third is held out for validation.",
+  "device": {
+    "id": "rx9070xt",
+    "name": "RX 9070 XT",
+    "power_w": 304.0,
+    "idle_power_w": 15.0
+  },
+  "model": {
+    "id": "qwen3-0.6b",
+    "name": "Qwen3-0.6B",
+    "revision": "course-7df2dae493eb-geometry",
+    "dtype": "bfloat16"
+  },
+  "basis": {
+    "serving": "sequential batch-1 (torch inference_mode generate)",
+    "joules_per_request": "net J = gross trapezoid integral - idle_w * window, mean over n_requests",
+    "idle_subtraction": "awake-idle keep-alive baseline (median), SMU kept awake"
+  },
+  "source": {
+    "kind": "course_measurement",
+    "repository": "youyoulyz/hello-mlsys",
+    "pr": "ch2-amd-energy-meter (#11)",
+    "commit": "50b004c",
+    "meter": "code/part1-modeling/chapter2/energy_meter.py",
+    "diag": "code/part1-modeling/chapter2/diag_energy.py",
+    "measured_on": "2026-12-02"
+  },
+  "records": [
+    {
+      "config_id": "cfit_isl256_osl128",
+      "input_tokens": 256,
+      "output_tokens": 128,
+      "measured_net_j": 299.504,
+      "idle_w": 14.0,
+      "n_requests": 10,
+      "role": "train"
+    },
+    {
+      "config_id": "cfit_isl2048_osl128",
+      "input_tokens": 2048,
+      "output_tokens": 128,
+      "measured_net_j": 359.196,
+      "idle_w": 14.0,
+      "n_requests": 10,
+      "role": "train"
+    },
+    {
+      "config_id": "hold_isl512_osl256",
+      "input_tokens": 512,
+      "output_tokens": 256,
+      "measured_net_j": 607.701,
+      "idle_w": 15.0,
+      "n_requests": 10,
+      "role": "holdout"
+    }
+  ]
+}

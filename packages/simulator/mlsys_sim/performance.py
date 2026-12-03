@@ -297,6 +297,13 @@ def predict_experiment(experiment: Experiment) -> dict[str, Any]:
     isolated_prefill = _finite(prefill_total + prefill_p2p, "isolated prefill duration")
     isolated_decode = _finite(decode_total + decode_p2p, "isolated decode duration")
     provenance = getattr(predictor, "provenance", None)
+    # Energy report: load a power calibration if the experiment declares one,
+    # then charge the workload to the declared device power via the roofline
+    # power model. Local import avoids the performance<->energy cycle.
+    from .energy import load_power_calibration, power_report
+    power_calibration = (load_power_calibration(exp.calibration.power_calibration)
+                         if exp.calibration.power_calibration else None)
+    energy = power_report(experiment, power_calibration)
     return {"status": "COMPLETED", "mode": "predict", "backend": "simulated",
             "source": exp.calibration.backend, "hardware_validated": False,
             "profile_version": (provenance["profile_version"] if provenance
@@ -324,6 +331,7 @@ def predict_experiment(experiment: Experiment) -> dict[str, Any]:
                                   {"boundary": stage, "prefill": prefill_transfers[stage],
                                    "decode": decode_transfers[stage]} for stage in range(boundaries)]}
                                  if strategy.pipeline_transport == "vllm_native" else {})},
+            "energy": energy,
             "isolated_prefill_ms": isolated_prefill,
             "isolated_decode_step_ms": isolated_decode,
             "online_metrics": {"ttft_ms": None, "tpot_ms": None, "p99_ms": None,
@@ -338,6 +346,7 @@ def predict_experiment(experiment: Experiment) -> dict[str, Any]:
                 ("Stage timings use the supplied whole-stage profile; PP transfers remain analytical."
                  if provenance else "Stage timings are analytical/synthetic, without measured calibration."),
                 "Profile calibration does not itself establish held-out hardware prediction accuracy.",
+                "GPU-package energy uses the declared device power and the roofline power model; see the energy section for state and limitations.",
             ]}
 
 

@@ -177,6 +177,17 @@ def validate_experiment(experiment: Experiment) -> None:
     # Compute/bandwidth differences are conservatively modeled by slowest rank.
     _positive(infra.link_bandwidth_gbps, "infra.link_bandwidth_gbps")
     _positive(infra.link_latency_us, "infra.link_latency_us", zero=True)
+    seen_communication = set()
+    for cost in infra.communication_costs:
+        if (cost.primitive not in ("p2p", "allreduce", "allgather")
+                or cost.world_size not in (2, 4) or (cost.primitive == "p2p" and cost.world_size != 2)):
+            _invalid("infra.communication_costs", "unsupported primitive or world size")
+        key = cost.primitive, cost.world_size
+        if key in seen_communication:
+            _invalid("infra.communication_costs", "duplicate primitive/world-size pair")
+        seen_communication.add(key)
+        _positive(cost.latency_us, "infra.communication_costs.latency_us", zero=True)
+        _positive(cost.bandwidth_gbps, "infra.communication_costs.bandwidth_gbps")
     if not infra.topology.strip():
         _invalid("infra.topology", "must not be empty")
     for f in fields(memory):

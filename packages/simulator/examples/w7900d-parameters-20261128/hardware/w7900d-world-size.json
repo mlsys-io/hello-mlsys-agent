@@ -94,6 +94,18 @@
         "world_size": 2,
         "latency_us": 113.59763463806738,
         "bandwidth_gbps": 25.155739153800607
+      },
+      {
+        "primitive": "allgather",
+        "world_size": 8,
+        "latency_us": 31.174402456073583,
+        "bandwidth_gbps": 23.87371105704254
+      },
+      {
+        "primitive": "allreduce",
+        "world_size": 8,
+        "latency_us": 16.345190382094053,
+        "bandwidth_gbps": 25.349538196393034
       }
     ]
   },
@@ -137,6 +149,6 @@
       "Compute efficiency hit its upper bound; overheads hit their lower bounds",
       "TP4 stage accuracy remains workload dependent; no end-to-end throughput validation for this variant"
     ],
-    "communication_fit": "Per primitive and world size 2/4 from frozen Nov 28 samples; see communication-validation.json"
+    "communication_fit": "Per primitive and world size 2/4/8 from frozen Nov 28 samples; see communication-validation.json"
   }
 }

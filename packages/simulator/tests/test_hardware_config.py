@@ -145,6 +145,24 @@ class HardwareConfigTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 'OUT_OF_COMMUNICATION_CALIBRATION_DOMAIN')
         self.assertNotIn('communication_costs', experiment_dict(exp)['infra'])
 
+    def test_tp8_selects_eight_rank_collectives(self):
+        exp = experiment_from_dict({
+            'strategy': {'tensor_parallel_size': 8},
+            'infra': {'devices': [{'id': f'g{i}'} for i in range(8)],
+                      'communication_costs': [
+                          {'primitive': 'allreduce', 'world_size': 8,
+                           'latency_us': 11, 'bandwidth_gbps': 21},
+                          {'primitive': 'allgather', 'world_size': 8,
+                           'latency_us': 13, 'bandwidth_gbps': 23}]}})
+        estimate = AnalyticalModel(exp).estimate_step('decode', [1], [32])
+        communication = estimate.breakdown['communication']
+        payload = communication['allreduce_payload_bytes']
+        expected_reduce = 2 * exp.strategy.model.num_layers * (
+            14 * 11 / 1000 + 14 / 8 * payload / (21 * 1e6))
+        self.assertAlmostEqual(communication['allreduce_ms'], expected_reduce)
+        self.assertAlmostEqual(communication['logits_allgather_ms'],
+                               7 * 13 / 1000 + 7 / 8 * exp.strategy.model.vocab_size * 2 / (23 * 1e6))
+
     def test_duplicate_world_size_costs_rejected(self):
         bundle = deepcopy(self.bundle)
         bundle['infra']['communication_costs'] = [dict(primitive='allreduce', world_size=2,

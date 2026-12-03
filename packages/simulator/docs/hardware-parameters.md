@@ -62,12 +62,12 @@ hardware bundle. Unknown fields and invalid values are rejected. Metadata is
 descriptive provenance, not a model-compatibility or accuracy certification.
 
 `infra.communication_costs` may provide analytical latency/bandwidth pairs by
-`primitive` (`p2p`, `allreduce`, `allgather`) and `world_size` (2 or 4). TP1 has
+`primitive` (`p2p`, `allreduce`, `allgather`) and `world_size` (2, 4 or 8). TP1 has
 zero local collective cost. Each listed pair keeps the existing alpha-beta
 formula; missing pairs fail rather than use the global fallback. When the list
 is absent, legacy `link_latency_us` and `link_bandwidth_gbps` remain in use.
 The optional W7900D world-size hardware file includes fitted pairs for P2P2,
-AllReduce2/4 and AllGather2/4. The single pair per operation/rank count still does not capture
+AllReduce2/4/8 and AllGather2/4/8. The single pair per operation/rank count still does not capture
 individual physical placements or shared-fabric contention.
 
 Explicit scalar values in the experiment's `infra`/`calibration` override file

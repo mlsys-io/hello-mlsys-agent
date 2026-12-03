@@ -59,6 +59,20 @@
       "world_size_mape_percent": 18.123451403982923
     },
     {
+      "layout": "tp8",
+      "phase": "prefill",
+      "n": 48,
+      "shared_mape_percent": 27.189776317651624,
+      "world_size_mape_percent": 11.368385916760102
+    },
+    {
+      "layout": "tp8",
+      "phase": "decode",
+      "n": 336,
+      "shared_mape_percent": 59.50567159179727,
+      "world_size_mape_percent": 15.301496552627077
+    },
+    {
       "layout": "pp2-local",
       "phase": "prefill",
       "n": 96,

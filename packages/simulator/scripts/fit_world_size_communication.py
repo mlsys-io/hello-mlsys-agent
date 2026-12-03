@@ -72,7 +72,7 @@ def main(source, output):
     by_key = defaultdict(list)
     for row in records:
         ranks = len(row["group"])
-        if ranks in (2, 4) and (row["operation"] != "p2p" or ranks == 2):
+        if ranks in (2, 4, 8) and (row["operation"] != "p2p" or ranks == 2):
             by_key[row["operation"], ranks, row["cohort"]].append(row)
     fits, validation = [], []
     for primitive, ranks in sorted({(p, n) for p, n, _ in by_key}):

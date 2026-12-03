@@ -151,8 +151,8 @@ def validate_experiment(experiment: Experiment) -> None:
     if strategy.preemption == "swap" and memory.cpu_swap_bytes <= 0:
         _invalid("strategy.memory.cpu_swap_bytes", "swap requires a positive host capacity")
     tp, pp = strategy.tensor_parallel_size, strategy.pipeline_parallel_size
-    if tp not in (1, 2, 4):
-        raise SimulationError("UNSUPPORTED_MECHANISM", "supported TP degrees are 1, 2, and 4")
+    if tp not in (1, 2, 4, 8):
+        raise SimulationError("UNSUPPORTED_MECHANISM", "supported TP degrees are 1, 2, 4, and 8")
     for name in ("num_attention_heads", "hidden_size", "intermediate_size", "vocab_size"):
         if getattr(model, name) % tp:
             _invalid(f"strategy.model.{name}", "must be divisible by TP")
@@ -180,7 +180,7 @@ def validate_experiment(experiment: Experiment) -> None:
     seen_communication = set()
     for cost in infra.communication_costs:
         if (cost.primitive not in ("p2p", "allreduce", "allgather")
-                or cost.world_size not in (2, 4) or (cost.primitive == "p2p" and cost.world_size != 2)):
+                or cost.world_size not in (2, 4, 8) or (cost.primitive == "p2p" and cost.world_size != 2)):
             _invalid("infra.communication_costs", "unsupported primitive or world size")
         key = cost.primitive, cost.world_size
         if key in seen_communication:

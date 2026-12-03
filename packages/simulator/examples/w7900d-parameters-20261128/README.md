@@ -14,13 +14,14 @@ python -m mlsys_sim simulate --experiment examples/w7900d-parameters-20261128/ba
 The `hardware` reference is resolved by `load_experiment` and expands to the existing `infra` and `calibration` fields. `hardware.device_ids` sets the exact GPU order. See [the configuration contract](../../docs/hardware-parameters.md). CPU replay needs no GPU, model weights, NumPy or SciPy.
 
 An optional [world-size hardware file](hardware/w7900d-world-size.json) uses
-separate alpha-beta coefficients for P2P2, AllReduce2/4 and AllGather2/4,
+separate alpha-beta coefficients for P2P2, AllReduce2/4/8 and AllGather2/4/8,
 selected by operation and participating ranks. TP1 local collectives cost zero.
 Run [world-size-experiment.json](world-size-experiment.json) with the same
 strategy and workload to select it:
 
 ```sh
 python -m mlsys_sim simulate --experiment examples/w7900d-parameters-20261128/world-size-experiment.json --out runs/w7900d-world-size
+python -m mlsys_sim simulate --experiment examples/w7900d-parameters-20261128/tp8-experiment.json --out runs/w7900d-tp8
 ```
 
 The [communication validation](communication-validation.json) compares the new
@@ -33,6 +34,9 @@ end-to-end throughput accuracy has not been re-evaluated.
 For example, TP4 decode MAPE falls from 60.04% to 18.12%, and TP2 x PP2
 decode from 47.93% to 16.24%. These are retrospective checks on the same
 frozen capture; the independent cohort was previously inspected.
+For TP8, decode stage MAPE falls from 59.51% to 15.30%. Independent unseen
+message-size MAPE is still 31.60% for AllGather8 and 21.30% for AllReduce8;
+the eight-rank fit has only one physical GPU group.
 
 ## Fit and validation
 
@@ -46,4 +50,4 @@ The six fitted values are: link latency 52.4503 µs (original 5), link bandwidth
 | AllReduce | 54.73% | 16.76% |
 | AllGather | 61.05% | 30.60% |
 
-The average hides a regression: four-rank AllReduce on GPUs 0–3 worsens from 56.82% to 94.04% MAPE. Across the ten layouts supported by main, stage MAPE changes from 22.53–62.75% to 11.71–47.09%; TP4 remains at 47.09%. TP2 x PP4 throughput MAPE remains 51.90%. TP8 is not supported by main. These parameters are an experimental fit, not a general accuracy guarantee or a physical measurement of launch overhead. The study used Qwen3-4B BF16 only, so cross-model accuracy has not been established.
+The average hides a regression: four-rank AllReduce on GPUs 0–3 worsens from 56.82% to 94.04% MAPE. The historical [validation summary](validation-summary.json) was generated before TP8 support and records TP8 as unsupported. Across the ten layouts it evaluated, stage MAPE changes from 22.53–62.75% to 11.71–47.09%; TP4 remains at 47.09%. TP2 x PP4 throughput MAPE remains 51.90%. These parameters are an experimental fit, not a general accuracy guarantee or a physical measurement of launch overhead. The study used Qwen3-4B BF16 only, so cross-model accuracy has not been established.

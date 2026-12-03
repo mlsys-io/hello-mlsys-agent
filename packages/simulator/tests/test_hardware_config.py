@@ -1,7 +1,10 @@
 """A hardware reference expands to the existing analytical experiment contract."""
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -41,6 +44,19 @@ class HardwareConfigTests(unittest.TestCase):
         self.assertEqual(loaded, inline)
         self.assertEqual(simulate(loaded).requests, simulate(inline).requests)
         self.assertNotIn('hardware', experiment_dict(loaded))
+
+    def test_cli_manifest_records_hardware_file_hash(self):
+        self.load()
+        result = self.root / 'run'
+        process = subprocess.run([sys.executable, '-m', 'mlsys_sim', 'simulate',
+                                  '--experiment', str(self.root / 'experiment.json'), '--out', str(result)],
+                                 capture_output=True, text=True, check=False)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        manifest = json.loads((result / 'manifest.json').read_text())
+        source = self.root / 'hardware/device.json'
+        entries = [entry for entry in manifest['input_files'] if entry['path'] == str(source.resolve())]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]['sha256'], hashlib.sha256(source.read_bytes()).hexdigest())
 
     def test_ordered_device_selection_and_scalar_overrides(self):
         mapping = dict(self.mapping, hardware=dict(path='hardware/device.json', device_ids=['g1', 'g0']),

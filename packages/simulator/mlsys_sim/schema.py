@@ -45,6 +45,8 @@ class DeviceSpec:
     compute_tflops: float = 1.0
     memory_bandwidth_gbps: float = 10.0
     name: str = "toy-device"
+    power_w: float = 0.0
+    idle_power_w: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -170,6 +172,7 @@ class CalibrationSpec:
     workspace_profile_path: str | None = None
     replica_workspace_profile_paths: tuple[str, ...] = ()
     workspace_profile_version: str = ""
+    power_calibration: str | None = None
     analytical_costs: tuple[AnalyticalCostSpec, ...] = ()
     prefill_execution_mode: str = "unspecified"
     decode_execution_mode: str = "unspecified"

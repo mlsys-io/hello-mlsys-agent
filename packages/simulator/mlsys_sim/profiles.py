@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 
 _ADDITIVE_MODEL_FLAGS = {"tie_word_embeddings", "qk_norm", "final_norm"}
 _ADDITIVE_MODEL_FIELDS = _ADDITIVE_MODEL_FLAGS | {"architecture_config_sha256", "weight_dequant"}
+# Declared device power is an additive physical property: absent in legacy
+# identities, present only when a device declares power_w / idle_power_w.
+_ADDITIVE_DEVICE_FIELDS = {"power_w", "idle_power_w"}
 
 
 def _invalid(message: str, code: str = "INVALID_PROFILE") -> None:
@@ -97,9 +100,20 @@ def profile_identity(experiment: Experiment) -> dict:
         model_identity.pop("architecture_config_sha256")
     if model_identity["weight_dequant"] == "none":
         model_identity.pop("weight_dequant")
+    devices = []
+    for device in infra.devices:
+        device_identity = asdict(device)
+        # Declared power is an additive physical property: keep the legacy
+        # (no-power) identity bytes, and make power part of the identity only
+        # when it is declared.
+        if device_identity.get("power_w", 0.0) == 0.0:
+            device_identity.pop("power_w", None)
+        if device_identity.get("idle_power_w", 0.0) == 0.0:
+            device_identity.pop("idle_power_w", None)
+        devices.append(device_identity)
     identity: dict[str, Any] = {
         "model": model_identity,
-        "devices": [asdict(device) for device in infra.devices],
+        "devices": devices,
         "parallelism": {
             "tensor_parallel_size": strategy.tensor_parallel_size,
             "pipeline_parallel_size": strategy.pipeline_parallel_size,
@@ -165,7 +179,8 @@ def _identity(value: Any) -> dict:
     if not isinstance(identity["devices"], list) or not identity["devices"]:
         _invalid("identity.devices must be a nonempty array")
     for device in identity["devices"]:
-        _object(device, {field.name for field in fields(DeviceSpec)}, set(), "identity.devices[]")
+        _object(device, {field.name for field in fields(DeviceSpec)} - _ADDITIVE_DEVICE_FIELDS,
+                _ADDITIVE_DEVICE_FIELDS, "identity.devices[]")
         _text(device["name"], "identity.devices[].name")
     _text(identity["model"]["revision"], "identity.model.revision")
     try:

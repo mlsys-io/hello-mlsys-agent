@@ -118,6 +118,23 @@ def _nominal_from_parts(strategy: dict, infra: dict, runtime: dict, nominal: dic
         "calibration": {**runtime, **nominal, "backend": "analytical", "timing_boundary": _OLD_BOUNDARY}})
 
 
+def _strip_device_power(infra: dict) -> dict:
+    """Remove declared device power from an infra mapping, in place.
+
+    The runtime-cost domain is about runtime timing, not power; power is
+    orthogonal to it and is not part of the domain's identity. Stripping it
+    keeps pre-power domain fixtures byte-identical (same normalized bytes and
+    same ``domain_sha256``).
+    """
+    devices = infra.get("devices")
+    if isinstance(devices, list):
+        for device in devices:
+            if isinstance(device, dict):
+                device.pop("power_w", None)
+                device.pop("idle_power_w", None)
+    return infra
+
+
 def _domain(value: Any) -> tuple[dict, Experiment]:
     required = {"schema_version", "kind", "timing_boundary", "strategy", "infra", "runtime",
                 "nominal_calibration", "domain_sha256"}
@@ -142,8 +159,14 @@ def _domain(value: Any) -> tuple[dict, Experiment]:
         "strategy": _clone(asdict(experiment.strategy)), "infra": _clone(asdict(experiment.infra)),
         "runtime": {name: getattr(experiment.calibration, name) for name in _RUNTIME_FIELDS},
         "nominal_calibration": {name: getattr(experiment.calibration, name) for name in _NOMINAL_FIELDS}}
+    # Power is orthogonal to runtime timing: strip declared device power from
+    # both sides so the domain is power-agnostic and pre-power fixtures remain
+    # byte-identical (same normalized bytes, same domain_sha256).
+    _strip_device_power(normalized["infra"])
+    compare_item = _clone(value)
+    _strip_device_power(compare_item["infra"])
     normalized["domain_sha256"] = _sha(normalized)
-    if _canonical(item) != _canonical(normalized):
+    if _canonical(compare_item) != _canonical(normalized):
         _error("Runtime domain data, types or checksum differ from its complete normalized configuration")
     return normalized, experiment
 
@@ -164,6 +187,9 @@ def runtime_cost_domain(experiment: Experiment) -> dict:
     # Normalize numeric configuration exactly as the ordinary parser does.
     nominal = _nominal_from_parts(body["strategy"], body["infra"], body["runtime"], body["nominal_calibration"])
     body["strategy"], body["infra"] = _clone(asdict(nominal.strategy)), _clone(asdict(nominal.infra))
+    # Power is orthogonal to runtime timing and is not part of the domain
+    # identity (see _strip_device_power); strip it before the checksum.
+    _strip_device_power(body["infra"])
     body["nominal_calibration"] = {name: getattr(nominal.calibration, name) for name in _NOMINAL_FIELDS}
     body["domain_sha256"] = _sha(body)
     return _domain(body)[0]

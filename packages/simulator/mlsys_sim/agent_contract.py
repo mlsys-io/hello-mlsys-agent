@@ -382,6 +382,43 @@ def _nonfinite_json(value: str) -> NoReturn:
     raise ValueError("non-finite JSON constant")
 
 
+_ENERGY_FIELDS = {"deployment_model", "status", "reason", "net_j", "gross_j", "j_per_request",
+                  "j_per_output_token", "request_count", "idle_power_declared"}
+
+
+def _energy_entries(value: Any, check: "_Check", models: set[str], status: str) -> None:
+    """The optional per-deployment ``energy`` list: one entry per deployment;
+    numbers only when the power model produced them, and never for a run that
+    did not succeed."""
+    seen = set()
+    for index, row in enumerate(check.array(value, "energy")):
+        path = f"energy[{index}]"
+        row = check.object(row, path, _ENERGY_FIELDS)
+        model = check.string(row["deployment_model"], path + ".deployment_model", nonempty=True)
+        if model not in models or model in seen:
+            check.fail(path + ".deployment_model", "must name each deployed model exactly once")
+        seen.add(model)
+        state = check.enum(row["status"], path + ".status", {"PEAK_RATE", "CALIBRATED", "UNAVAILABLE"})
+        check.boolean(row["idle_power_declared"], path + ".idle_power_declared")
+        if type(row["request_count"]) is not int or row["request_count"] < 0:
+            check.fail(path + ".request_count", "must be a nonnegative integer")
+        numbers = ("net_j", "gross_j", "j_per_request", "j_per_output_token")
+        for name in numbers:
+            if row[name] is not None:
+                check.number(row[name], f"{path}.{name}")
+        if state == "UNAVAILABLE":
+            check.string(row["reason"], path + ".reason", nonempty=True)
+            if any(row[name] is not None for name in numbers):
+                check.fail(path, "UNAVAILABLE energy carries no numbers")
+        else:
+            if status != "succeeded":
+                check.fail(path + ".status", "energy is only reported for a run that succeeded")
+            if row["gross_j"] is None or row["net_j"] is None:
+                check.fail(path, f"{state} energy needs net_j and gross_j")
+    if seen != models:
+        check.fail("energy", "must have one entry per deployed model")
+
+
 def validate_agent_response(request_bytes: bytes, response: Any) -> None:
     """Check response shape, original-body identity and cross-record causality.
 
@@ -400,7 +437,7 @@ def validate_agent_response(request_bytes: bytes, response: Any) -> None:
     response = check.object(response, "response", {
         "schema", "client_request_id", "input_sha256", "status", "failure_class", "error",
         "evidence_level", "backend", "catalog_version", "model_revisions", "calibration",
-        "effective_config", "requests", "per_device", "unsupported_fields", "logs"})
+        "effective_config", "requests", "per_device", "unsupported_fields", "logs"}, {"energy"})
     check.enum(response["schema"], "schema", {SCHEMA})
     check.sha(response["input_sha256"], "input_sha256")
     for name in ("client_request_id", "catalog_version"):
@@ -453,6 +490,8 @@ def validate_agent_response(request_bytes: bytes, response: Any) -> None:
     elif status == "succeeded":
         check.fail("effective_config", "successful runs must identify their effective configuration")
     deployments = {row["model"]: row for row in request["strategy"]["deployments"]}
+    if "energy" in response:
+        _energy_entries(response["energy"], check, set(deployments), status)
     if status == "succeeded" and set(revisions) != set(deployments):
         check.fail("model_revisions", "every deployed model needs its resolved revision identity")
     expected = {row["request_id"]: row for row in request["workload"]["requests"]}

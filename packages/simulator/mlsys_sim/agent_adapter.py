@@ -6,6 +6,7 @@ import hashlib
 import json
 import sys
 
+from .layout import replica_experiment
 from .agent_catalog import (MAX_REPLICAS_PER_DEPLOYMENT, get_agent_catalog,
                             resolve_agent_device, resolve_agent_model, validate_agent_catalog_version)
 from .agent_contract import validate_agent_request
@@ -227,6 +228,61 @@ def _record(source: dict, raw: dict | None, request: dict, started: dict, elapse
     return record
 
 
+def _energy(request: dict, pools: dict[str, Experiment], status: str, rows: list[dict]) -> list[dict]:
+    """Per-deployment energy from the roofline power model (#15), for the agent API.
+
+    One entry per deployment, in request order. Reported only for a run that
+    succeeded: a failed or out-of-memory run is UNAVAILABLE, never an analytical
+    figure for work that did not happen. ``idle_power_declared`` says whether the
+    device declares an idle floor; when it does not (0 W), gross energy has no
+    idle term and reads low, which a consumer must say rather than hide.
+    """
+    from .energy import power_report
+    first = request["strategy"]["deployments"][0]["model"]
+    out = []
+    for deployment in request["strategy"]["deployments"]:
+        model = deployment["model"]
+        mine = [row for row in request["workload"]["requests"] if (row.get("target_model") or first) == model]
+        tokens = sum(row["output_tokens_target"] for row in mine)
+        entry: dict = {"deployment_model": model, "status": "UNAVAILABLE", "reason": None,
+                       "net_j": None, "gross_j": None, "j_per_request": None, "j_per_output_token": None,
+                       "request_count": len(mine), "idle_power_declared": False}
+        experiment = pools.get(model)
+        if experiment is not None:
+            entry["idle_power_declared"] = all(d.idle_power_w > 0 for d in experiment.infra.devices)
+        if experiment is None or status != "succeeded":
+            entry["reason"] = "the run did not succeed, so no energy is reported"
+        elif not mine:
+            entry["reason"] = "no offered request targets this deployment"
+        else:
+            # The power model describes one replica: charge each replica the
+            # requests it served (the recorded replica_index), then sum.
+            served = {row["request_id"]: row.get("replica_index") or 0 for row in rows}
+            by_replica: dict[int, list[dict]] = {}
+            for row in mine:
+                by_replica.setdefault(served.get(row["request_id"], 0), []).append(row)
+            try:
+                reports = []
+                for index, part in sorted(by_replica.items()):
+                    local = (replica_experiment(experiment, index)
+                             if experiment.strategy.replicas > 1 else experiment)
+                    reports.append(power_report(replace(local, workload=tuple(
+                        _request(row, row.get("arrival_ms") or 0) for row in part))))
+            except SimulationError as error:
+                reports = [{"status": "UNAVAILABLE", "reason": f"the power model cannot describe this run: {error}"}]
+            missing = next((r for r in reports if r["status"] == "UNAVAILABLE"), None)
+            if missing is not None:
+                entry["reason"] = missing["reason"]
+            else:
+                gross = sum(float(r["total"]["gross_j"]) for r in reports)
+                net = sum(float(r["total"]["net_j"]) for r in reports)
+                entry.update(status=reports[0]["status"], net_j=net, gross_j=gross,
+                             j_per_request=gross / len(mine),
+                             j_per_output_token=gross / tokens if tokens else None)
+        out.append(entry)
+    return out
+
+
 def simulate_agent_request(raw: bytes) -> dict:
     """Execute exact offered rows; transport/input errors raise, modeled OOM returns a run."""
     from . import __version__
@@ -285,7 +341,8 @@ def simulate_agent_request(raw: bytes) -> dict:
             deployment.get("kv_precision", "BF16"), deployment["context_tokens"]).revision for deployment in request["strategy"]["deployments"]},
         "calibration": get_agent_catalog()["calibration"],
         "effective_config": {"infra": request["infra"], "strategy": request["strategy"]},
-        "requests": rows, "per_device": per_device, "unsupported_fields": unsupported, "logs": logs}
+        "requests": rows, "per_device": per_device, "unsupported_fields": unsupported, "logs": logs,
+        "energy": _energy(request, pools, status, rows)}
 
 
 def main() -> int:

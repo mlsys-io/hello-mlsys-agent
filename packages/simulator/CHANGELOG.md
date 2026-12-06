@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Agent catalog `mlsys-agent-catalog-v3` adds the measured Ryzen AI MAX+ 395 (`ryzen-ai-max-395`:
+  125829120000 bytes of iGPU-visible GTT, 210 GB/s iGPU D2D, 24 dense FP16 TFLOPS) from the 2026-12-02
+  phase-0 microbenchmarks. `mlsys-agent-catalog-v1` and `-v2` keep exactly their prior hardware support,
+  so requests naming `ryzen-ai-max-395` against either older version remain `UNKNOWN_HARDWARE_ID`.
 - Agent catalog `mlsys-agent-catalog-v2` adds the RTX 5080 (`rtx5080`: 16 GiB, 960 GB/s, 112.6 dense BF16
   TFLOPS from NVIDIA's RTX Blackwell whitepaper v1.1, Table 4; the 225.1 figure is the with-sparsity column and is
   not used). `mlsys-agent-catalog-v1` keeps exactly its RX9070XT-only support, so requests and evidence written

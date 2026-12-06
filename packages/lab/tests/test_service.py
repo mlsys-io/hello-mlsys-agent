@@ -119,6 +119,9 @@ class StepServiceTests(unittest.TestCase):
         self.assertEqual(crowded["fits_memory"], 0)
         self.assertLess(crowded["requests_that_fit"], 32)
         self.assertIn("fit in memory at once", crowded["measured_on"])
+        code, out, _ = call(["compose", "--profile", "protocol-v1.21"],
+                            {"task": "9.2", "overrides": {"serving.max_concurrency": 8}, "input_tokens_p99": 8192, "output_tokens_p99": 256})
+        self.assertEqual(json.loads(out)["tokens_per_request"], 8448, "the workload step's names are taken as they are")
         code, _, err = call(["compose"], {"task": "9.2", "overrides": {"serving.max_concurency": 16}})
         self.assertEqual(code, 2)
         self.assertIn("not a decision variable", err)

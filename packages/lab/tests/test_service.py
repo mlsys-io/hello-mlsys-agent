@@ -69,3 +69,56 @@ class ServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StepServiceTests(unittest.TestCase):
+    """workload, hardware, compose: the steps before ``design`` in a workflow that shows what it measures on."""
+
+    def test_workload_says_what_the_trace_looks_like_and_passes_its_name_on(self):
+        code, out, _ = call(["workload"], {"task": "9.2"})
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual((result["task"], result["workload"]), ("9.2", "development"))
+        self.assertGreater(result["requests"], 0)
+        self.assertLessEqual(result["input_tokens_p50"], result["input_tokens_p99"])
+        self.assertTrue(0 <= result["short_share"] <= 1)
+        self.assertIn("development trace", result["measured_on"])
+        code, out, _ = call(["workload"], {"task": "9.2", "workload": "long_prompt_distribution"})
+        self.assertEqual(code, 0)
+        self.assertLess(json.loads(out)["short_share"], result["short_share"], "the long holdout is longer")
+
+    def test_an_unknown_workload_fails_in_words(self):
+        code, out, err = call(["workload"], {"task": "9.2", "workload": "nope"})
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("has no workload", err)
+
+    def test_hardware_names_the_card_its_memory_and_count(self):
+        code, out, _ = call(["hardware", "--profile", "protocol-v1.21"], {"task": "9.2"})
+        self.assertEqual(code, 0)
+        result = json.loads(out)
+        self.assertEqual((result["profile"], result["gpus"], result["gpu_memory_gib"]), ("protocol-v1.21", 1, 16.0))
+        self.assertIn("RTX", result["gpu"])
+        self.assertGreater(result["memory_bandwidth_gbs"], 0)
+        self.assertIn("does not measure", result["measured_on"])
+        code, out, _ = call(["hardware"], {"task": "9.3", "profile": "protocol-v1.20"})
+        self.assertEqual(json.loads(out)["gpus"], 4, "9.3 runs on four cards")
+        code, _, err = call(["hardware"], {"profile": "protocol-v0"})
+        self.assertEqual(code, 2)
+        self.assertIn("unknown profile", err)
+
+    def test_compose_checks_the_rules_and_sizes_memory_from_the_workload(self):
+        small = {"task": "9.2", "overrides": {"serving.max_concurrency": 8}, "prompt_tokens": 8192, "answer_tokens": 256}
+        code, out, _ = call(["compose", "--profile", "protocol-v1.21"], small)
+        self.assertEqual(code, 0)
+        fits = json.loads(out)
+        self.assertEqual((fits["design"], fits["max_concurrency"], fits["tokens_per_request"]),
+                         ("baseline_max_concurrency-8", 8, 8448))
+        self.assertEqual(fits["fits_memory"], 1)
+        code, out, _ = call(["compose", "--profile", "protocol-v1.21"], {**small, "overrides": {"serving.max_concurrency": 32}})
+        crowded = json.loads(out)
+        self.assertEqual(crowded["fits_memory"], 0)
+        self.assertLess(crowded["requests_that_fit"], 32)
+        self.assertIn("fit in memory at once", crowded["measured_on"])
+        code, _, err = call(["compose"], {"task": "9.2", "overrides": {"serving.max_concurency": 16}})
+        self.assertEqual(code, 2)
+        self.assertIn("not a decision variable", err)

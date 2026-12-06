@@ -13,6 +13,11 @@ from .engine import SimulationResult, simulate
 from .memory import MemoryDecision, MemoryPlanner
 from .layout import replica_experiment
 from .performance import AnalyticalModel, predict_experiment, ring_allreduce_ms
+from .energy import (PowerParams, PowerWork, energy_j, fit_power_calibration,
+                     load_power_calibration, power_calibration_from_dict,
+                     power_calibration_payload, power_report, predict_request_energy,
+                     request_power_work, step_power_work, uncalibrated_params,
+                     write_power_calibration)
 from .schema import (
     CalibrationSpec,
     AnalyticalCostSpec,
@@ -221,4 +226,18 @@ __all__ = [
     "uninstall_vllm_hooks_plugin",
     "load_vllm_captures",
     "normalize_vllm_capture",
+    # energy
+    "PowerParams",
+    "PowerWork",
+    "energy_j",
+    "fit_power_calibration",
+    "load_power_calibration",
+    "power_calibration_from_dict",
+    "power_calibration_payload",
+    "power_report",
+    "predict_request_energy",
+    "request_power_work",
+    "step_power_work",
+    "uncalibrated_params",
+    "write_power_calibration",
 ]

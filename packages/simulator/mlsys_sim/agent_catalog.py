@@ -36,12 +36,16 @@ _HARDWARE_SOURCE = ("https://github.com/amdjiahangpan/hello-mlsys/blob/"
 _RTX5080_SOURCE = ("https://images.nvidia.com/aem-dam/Solutions/geforce/blackwell/"
                    "nvidia-rtx-blackwell-gpu-architecture.pdf")
 _DEVICES = {
-    # id: (display name, memory GiB, dense BF16 TFLOPS, memory GB/s, declaration, source)
-    "rx9070xt": ("RX9070XT · course nominal", 16, 195.0, 640.0,
-                 "Existing single-GPU Web preset: 16 GiB", _HARDWARE_SOURCE),
-    "rtx5080": ("RTX5080 · vendor nominal", 16, 112.6, 960.0,
+    # id: (display name, memory GiB, dense BF16 TFLOPS, memory GB/s, power W, idle power W, declaration, source)
+    "rx9070xt": ("RX9070XT · course nominal", 16, 195.0, 640.0, 304.0, 15.0,
+                 "Existing single-GPU Web preset: 16 GiB; board power 304 W per the course hardware page "
+                 "(AMD official); idle 15 W measured 2026-12-02 on the course machine (awake-idle keep-alive "
+                 "median, hello-mlsys ch2 energy meter)", _HARDWARE_SOURCE),
+    "rtx5080": ("RTX5080 · vendor nominal", 16, 112.6, 960.0, 350.0, 0.0,
                 "NVIDIA RTX Blackwell whitepaper v1.1 Table 4: 16 GB GDDR7, 960 GB/s, "
-                "BF16 tensor (FP32 accumulate) 112.6 TFLOPS dense", _RTX5080_SOURCE),
+                "BF16 tensor (FP32 accumulate) 112.6 TFLOPS dense; TGP 350 W; idle power not declared "
+                "(no measurement), so an idle-subtracted energy figure is unavailable until it is measured",
+                _RTX5080_SOURCE),
 }
 _GEOMETRIES = (
     ("qwen3-0.6b", "Qwen3-0.6B", 28, 1024, 3072, 16, 8),
@@ -100,9 +104,9 @@ def resolve_agent_device(hardware_id: str, device_id: str, catalog_version: str 
     if (not isinstance(device_id, str) or not device_id.strip() or device_id != device_id.strip()
             or len(device_id) > 256 or any(ord(char) < 32 for char in device_id)):
         raise SimulationError("INVALID_DEVICE_ID", "infra device ID must be bounded nonempty text")
-    name, memory_gib, tflops, bandwidth, _, _ = _DEVICES[hardware_id]
+    name, memory_gib, tflops, bandwidth, power_w, idle_power_w, _, _ = _DEVICES[hardware_id]
     return DeviceSpec(id=device_id, name=name, memory_bytes=memory_gib * 1024**3, compute_tflops=tflops,
-                      memory_bandwidth_gbps=bandwidth)
+                      memory_bandwidth_gbps=bandwidth, power_w=power_w, idle_power_w=idle_power_w)
 
 
 def get_agent_catalog() -> dict:
@@ -122,10 +126,11 @@ def get_agent_catalog() -> dict:
     hardware = []
     for hardware_id in HARDWARE_BY_CATALOG_VERSION[CATALOG_VERSION]:
         device = resolve_agent_device(hardware_id, "catalog-device")
-        name, _, _, _, declaration, source = _DEVICES[hardware_id]
+        name, _, _, _, _, _, declaration, source = _DEVICES[hardware_id]
         hardware.append({"id": hardware_id, "name": name, "capacity_bytes": device.memory_bytes,
                          "compute_tflops": device.compute_tflops,
                          "memory_bandwidth_gbps": device.memory_bandwidth_gbps,
+                         "power_w": device.power_w, "idle_power_w": device.idle_power_w,
                          "evidence": "course_nominal" if hardware_id == "rx9070xt" else "vendor_nominal",
                          "source": {"kind": "course_nominal" if hardware_id == "rx9070xt" else "vendor_nominal",
                                     "reference": source, "capacity_declaration": declaration},

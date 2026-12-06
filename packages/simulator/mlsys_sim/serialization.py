@@ -13,6 +13,18 @@ def _omit_default_costs(value: dict) -> dict:
                  "prefill_attention_backend", "decode_attention_backend", "analytical_cost_timing_boundary"):
         if value.get(name, "unspecified") == "unspecified":
             value.pop(name, None)
+    if value.get("power_calibration") is None:
+        value.pop("power_calibration", None)
+    return value
+
+
+def _omit_default_power(value: dict) -> dict:
+    # A device that declares no power (the default) keeps the legacy snapshot;
+    # declared power is an additive physical property and stays explicit.
+    if value.get("power_w", 0.0) == 0.0:
+        value.pop("power_w", None)
+    if value.get("idle_power_w", 0.0) == 0.0:
+        value.pop("idle_power_w", None)
     return value
 
 
@@ -42,4 +54,9 @@ def experiment_dict(experiment: Experiment | dict) -> dict:
         _omit_default_controls(value["strategy"])
     if isinstance(value.get("calibration"), dict):
         _omit_default_costs(value["calibration"])
+    infra = value.get("infra")
+    if isinstance(infra, dict):
+        for device in infra.get("devices", ()):
+            if isinstance(device, dict):
+                _omit_default_power(device)
     return value

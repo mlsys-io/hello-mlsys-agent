@@ -10,7 +10,7 @@ from mlsys_sim.schema import SimulationError
 
 from test_agent_service import agent_fixture
 
-V1, V2 = "mlsys-agent-catalog-v1", "mlsys-agent-catalog-v2"
+V1, V2, V3 = "mlsys-agent-catalog-v1", "mlsys-agent-catalog-v2", "mlsys-agent-catalog-v3"
 
 
 def simulate(hardware, version=V2, input_tokens=2048, output_tokens=64):
@@ -45,9 +45,11 @@ class RTX5080Test(unittest.TestCase):
         self.assertEqual(entry["since_catalog_version"], V2)
 
     def test_published_versions_never_lose_support(self):
-        self.assertEqual(CATALOG_VERSION, V2)
+        self.assertEqual(CATALOG_VERSION, V3)
         self.assertEqual(HARDWARE_BY_CATALOG_VERSION[V1], ("rx9070xt",))  # v1 is frozen
+        self.assertEqual(HARDWARE_BY_CATALOG_VERSION[V2], ("rx9070xt", "rtx5080"))  # v2 is frozen
         self.assertEqual(resolve_agent_device("rx9070xt", "g", V1).compute_tflops, 195.0)
+        self.assertEqual(resolve_agent_device("rtx5080", "g", V2).memory_bandwidth_gbps, 960.0)
 
     def test_a_v1_request_cannot_reach_a_v2_device(self):
         with self.assertRaises(SimulationError) as caught:
@@ -59,7 +61,7 @@ class RTX5080Test(unittest.TestCase):
 
     def test_unknown_catalog_versions_are_still_refused(self):
         with self.assertRaises(SimulationError) as caught:
-            resolve_agent_device("rx9070xt", "g", "mlsys-agent-catalog-v3")
+            resolve_agent_device("rx9070xt", "g", "mlsys-agent-catalog-v4")
         self.assertEqual(caught.exception.code, "CATALOG_VERSION_MISMATCH")
 
     def test_v1_results_do_not_change(self):

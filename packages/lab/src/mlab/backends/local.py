@@ -270,10 +270,37 @@ def observations(data, requests, spec, schedule_resources=False):
     output, completed, parent_status = [], {}, {}
     mode = spec["workload"]["mode"]
     slots = {}
-    def depth(identifier, trail=()):
-        require(identifier not in trail, "E_MOCK_INVALID", "cyclic DAG", 4)
-        children = [r["request_id"] for r in requests if identifier in r.get("depends_on", [])]
-        return 1 + max((depth(c, (*trail, identifier)) for c in children), default=0)
+    # Descendant depth per request, computed once. The previous per-call recursion
+    # rescanned the whole request list at every level and re-explored shared
+    # subtrees per path; on large frozen DAGs (600+ requests) that made the
+    # critical_path ordering intractable. Same values, same cyclic-DAG rejection.
+    children_of = {}
+    for row in requests:
+        for parent in row.get("depends_on", []):
+            children_of.setdefault(parent, []).append(row["request_id"])
+    depth = {}
+    on_stack = set()
+    for start in (row["request_id"] for row in requests):
+        if start in depth:
+            continue
+        on_stack.add(start)
+        stack = [(start, iter(children_of.get(start, ())))]
+        while stack:
+            node, siblings = stack[-1]
+            pushed = False
+            for child in siblings:
+                if child in on_stack:
+                    require(False, "E_MOCK_INVALID", "cyclic DAG", 4)
+                if child in depth:
+                    continue
+                on_stack.add(child)
+                stack.append((child, iter(children_of.get(child, ()))))
+                pushed = True
+                break
+            if not pushed:
+                stack.pop()
+                on_stack.discard(node)
+                depth[node] = 1 + max((depth[c] for c in children_of.get(node, ())), default=0)
     while pending:
         eligible = [r for r in pending if all(parent in completed for parent in r.get("depends_on", []))]
         require(eligible, "E_MOCK_INVALID", "cyclic or missing DAG dependencies", 4)
@@ -281,7 +308,7 @@ def observations(data, requests, spec, schedule_resources=False):
             priority = spec["strategy"]["scheduling"].get("priority", "fifo")
             def ordering(r):
                 ready = max((completed[p] for p in r.get("depends_on", [])), default=r.get("arrival_ms", 0)) + r.get("gap_after_deps_ms", 0)
-                rank = r["input_tokens"] if priority == "short_first" else -depth(r["request_id"]) if priority == "critical_path" else 0
+                rank = r["input_tokens"] if priority == "short_first" else -depth[r["request_id"]] if priority == "critical_path" else 0
                 return ready, rank
             eligible.sort(key=ordering)
         request = eligible[0]

@@ -230,8 +230,9 @@ def compose(payload):
 
     The estimate is the model's BF16 weights plus a KV cache for every running request
     (max_concurrency x the tokens one request holds) against the share of GPU memory the server
-    may use. One request holds ``prompt_tokens + answer_tokens`` — pass the workload step's
-    ``input_tokens_p99`` and ``output_tokens_p99`` — else the design's whole context. It is a first
+    may use. One request holds ``input_tokens_p99 + output_tokens_p99`` — the workload step's
+    numbers of the same names, so a workflow wires them by name (``prompt_tokens`` /
+    ``answer_tokens`` are the older spellings) — else the design's whole context. It is a first
     check from the published geometry, not the simulator's own memory model."""
     from . import jobs
     if not isinstance(payload, dict):
@@ -279,7 +280,8 @@ def compose(payload):
         concurrency = int(serving.get("max_concurrency") or 1)
         context = int(first.get("context_tokens") or 0)
         usable = device.memory_bytes / 1024**3 * float(serving.get("gpu_memory_utilization") or 0.9)
-        held = _tokens(payload.get("prompt_tokens")) + _tokens(payload.get("answer_tokens"))
+        held = (_tokens(payload.get("input_tokens_p99", payload.get("prompt_tokens")))
+                + _tokens(payload.get("output_tokens_p99", payload.get("answer_tokens"))))
         per_request = min(held, context) if held and context else held or context
         if params and per_request:
             weights = params * 1e9 * model.weight_bytes / 1024**3

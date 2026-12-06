@@ -16,8 +16,10 @@ def generate(task, base, seed=42, variant="development"):
         # Preserve model mix, fan-in and token distributions; resample each
         # model's requests and permute edges only within the same DAG depth.
         depths = {}
-        for row in rows:
+        order_index = {}
+        for i, row in enumerate(rows):
             depths[row["request_id"]] = 1 + max((depths[d] for d in row.get("depends_on", [])), default=-1)
+            order_index[row["request_id"]] = i
         mapping = {}
         for depth in sorted(set(depths.values())):
             ids = [key for key, value in depths.items() if value == depth]
@@ -30,6 +32,11 @@ def generate(task, base, seed=42, variant="development"):
             row.update(input_tokens=sample["input_tokens"], output_tokens_target=sample["output_tokens_target"])
             if "depends_on" in row:
                 row["depends_on"] = [mapping[d] for d in row["depends_on"]]
+        # The within-depth permutation can move a dependency after its dependent
+        # in file order. Every dependency sits at a strictly smaller depth, so
+        # emitting rows by (depth, original position) restores the topological
+        # file-order invariant without changing the sampled content.
+        rows.sort(key=lambda row: (depths[row["request_id"]], order_index[row["request_id"]]))
     else:
         # Keep open-loop arrival times fixed: only prompt mix changes.
         for row in rows:

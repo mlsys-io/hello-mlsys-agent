@@ -120,6 +120,11 @@ def initialize(destination, task_id, simulator="mlsys", provider=None, hardware=
     # Package-local synthetic holdouts are explicitly marked draft; never derive new measured evidence.
     from .workloads import generate, write_workload
     for i, name in enumerate(task["holdouts"]):
+        if "holdout_" + name in task["frozen"]:
+            # The task.yaml ships this holdout as a real frozen trace (its path
+            # and sha256 were hash-checked against the source above); keep its
+            # bytes instead of synthesizing a resample from the development row.
+            continue
         variant = {"short_prompt_distribution": "short_mix", "long_prompt_distribution": "long_mix"}.get(name, name)
         rows = base if name == "one_dimension_change" else generate(task_id, base, 1042 + i, variant)
         path = destination / "task/holdouts" / (name + ".requests.jsonl")

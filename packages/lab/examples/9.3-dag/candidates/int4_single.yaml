@@ -11,7 +11,7 @@ strategy:
       devices: [gpu0]
     - model: llm-7b
       weight_precision: FP8
-      context_tokens: 16384
+      context_tokens: 32768
       replicas: 3
       devices: [gpu1, gpu2, gpu3]
   serving:

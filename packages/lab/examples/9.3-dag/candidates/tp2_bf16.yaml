@@ -6,12 +6,12 @@ strategy:
   deployments:
     - model: llm-32b
       weight_precision: BF16
-      context_tokens: 32768
+      context_tokens: 65536
       parallel: {kind: tp, degree: 2}
       devices: [gpu0, gpu1]
     - model: llm-7b
       weight_precision: FP8
-      context_tokens: 16384
+      context_tokens: 32768
       replicas: 2
       devices: [gpu2, gpu3]
   serving:

@@ -69,22 +69,70 @@ def prepare(root, task, catalog, profile):
     }
     path = root / "task" / task["frozen"]["workload_requests"]["path"]
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    adaptation = None
     if task_id == "9.3":
+        # The frozen trace is real; the source copy, task hashes and the simulator
+        # contract stay untouched. The exercise catalog is a 16 GB-class envelope:
+        # the partner agent_contract caps output_tokens_target at 8192 and the
+        # catalog caps context_tokens at 40960, while the trace's largest request
+        # needs 52,977. Adapt this SESSION-LOCAL copy only: clamp over-cap outputs
+        # to the contract cap, then drop rows whose input + clamped output still
+        # exceeds the catalog cap. Verified a closed set: no surviving row depends
+        # on a dropped one, so no edge rewiring is needed and the DAG stays valid.
         mapping = {"llm-32b": "llm-4b", "llm-7b": "llm-0.6b"}
-        for row in rows:
-            row["target_model"] = mapping[row["target_model"]]
+        adaptation = {"output_cap": 8192, "catalog_context_cap": 40960,
+                      "development": {"dropped": 0, "clamped": 0}, "holdout": {"dropped": 0, "clamped": 0}}
+
+        def adapt(source_rows, section):
+            kept = []
+            for row in source_rows:
+                output = min(row["output_tokens_target"], 8192)
+                if row["input_tokens"] + output > 40960:
+                    adaptation[section]["dropped"] += 1
+                    continue
+                if output != row["output_tokens_target"]:
+                    adaptation[section]["clamped"] += 1
+                    row["output_tokens_target"] = output
+                row["target_model"] = mapping[row["target_model"]]
+                kept.append(row)
+            return kept
+
+        rows = adapt(rows, "development")
         atomic(path, "".join(json.dumps(row) + "\n" for row in rows), text=True)
         task["frozen"]["workload_requests"]["sha256"] = hashed(path)
+        # The shipped second-DAG holdout runs against the same catalog, so it gets
+        # the same adaptation (one over-capacity row in the small trace).
+        holdout = task["frozen"].get("holdout_second_dag_same_distribution")
+        if holdout:
+            hpath = root / "task" / holdout["path"]
+            hrows = adapt([json.loads(line) for line in hpath.read_text().splitlines() if line.strip()], "holdout")
+            atomic(hpath, "".join(json.dumps(row) + "\n" for row in hrows), text=True)
+            holdout["sha256"] = hashed(hpath)
     meta = root / "task" / task["frozen"]["workload_meta"]["path"]
-    atomic(meta, {"schema": "mlab.v1", "task": task_id, "profile": profile, "notice": notice,
-                  "original_source": original, "requests": len(rows), "mode": task["workload_mode"]})
+    exercise_meta = {"schema": "mlab.v1", "task": task_id, "profile": profile, "notice": notice,
+                     "original_source": original, "requests": len(rows), "mode": task["workload_mode"]}
+    if adaptation:
+        exercise_meta["catalog_adaptation"] = adaptation
+    atomic(meta, exercise_meta)
     task["frozen"]["workload_meta"]["sha256"] = hashed(meta)
     atomic(root / "task/profile.json", {"id": profile, "notice": notice, "original_source": original,
                                         "model_aliases": {model: ALIASES[model] for model in models}})
     atomic(root / "task/quality_table.yaml", {"schema": "mlab.v1", "task": task_id, "status": "not_evaluated",
         "source": "No measured quality evidence for this integration exercise", "entries": []})
+    if adaptation:
+        dev, hold = adaptation["development"], adaptation["holdout"]
+        workload_note = (
+            f"Request IDs, arrivals and dependency gaps are unchanged. This session-local copy adapts the frozen 9.3 trace "
+            f"to the exercise catalog envelope: {dev['clamped']} output lengths above the contract's {adaptation['output_cap']}-token "
+            f"cap are clamped, {dev['dropped']} requests whose input plus clamped output exceeds the catalog's "
+            f"{adaptation['catalog_context_cap']}-token context limit are dropped (a closed set -- no surviving request "
+            f"depends on a dropped one), and the holdout second DAG receives the same adaptation "
+            f"({hold['dropped']} dropped, {hold['clamped']} clamped). The source frozen trace, its hashes and the "
+            f"simulator contract are unchanged; counts are disclosed in task/workloads meta.")
+    else:
+        workload_note = "Keep request IDs, lengths, arrivals and dependency gaps unchanged."
     atomic(root / "task/GUIDE.md", "# Integration exercise\n\n" + notice + "\n\n"
-        "Keep request IDs, lengths, arrivals and dependency gaps unchanged. Choose configurations from this session's examples. "
+        + workload_note + " Choose configurations from this session's examples. "
         "Explore the original task question, compare runs and explain the evidence limits. "
         "Quality is not evaluated. Repeatability of a deterministic simulation does not establish hardware stability.\n", text=True)
     baseline = load(root / "task/baselines/baseline.yaml")
@@ -93,6 +141,10 @@ def prepare(root, task, catalog, profile):
     for deployment in strategy["deployments"]:
         deployment.update(model={"llm-32b": "llm-4b", "llm-7b": "llm-0.6b"}.get(deployment["model"], "llm-1.7b"),
                           weight_precision="BF16", kv_precision="BF16")
+        # The source 9.3 baseline raised contexts to cover the raw trace (65536);
+        # the exercise decision space and catalog cap at 40960, and the adapted
+        # trace's largest request needs 40,898 -- clamp into range for everyone.
+        deployment["context_tokens"] = min(deployment.get("context_tokens", 40960), 40960)
     baseline = dump(Candidate.model_validate(baseline))
     atomic(root / "task/baselines/baseline.yaml", baseline)
     first, second = deepcopy(baseline), deepcopy(baseline)

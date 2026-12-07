@@ -6,6 +6,12 @@ API Key 或运行我们的 Web/Agent。**
 
 **最新进展（2026-11-14）：1.20 的三种任务负载通过真实 HTTP 和本方结果统计验证，
 24 项接口检查通过。Web/Agent 已接通真实服务，并以明确标注的联调配置完成三个任务的操作演示。原定课程配置仍受模型/硬件目录限制。**
+
+**2026-12-06 更新：9.3 开发负载已换为真实 deep-research 冻结轨迹（613 个 DAG 节点，
+时间轴按任务 horizon 归一化；16GB 会话副本做披露式 drop+clamp 适配后 604 行，契约校验
+全通过）。该全量负载在 16GB BF16 目录下存在三堵引擎级的墙（4b KV 死锁 / 1M 事件上限 /
+模拟时长），9.3 模拟器 profile exercise 暂缓发布，已整理为[引擎执行限制报告](ENGINE-LIMITS-9.3.zh-CN.md)
+供模拟器团队评估。fixture 教学轨（本地 mock 后端）与 9.1/9.2 联调不受影响。**
 请先看[Web/Agent 接入与演示](APP_INTEGRATION.zh-CN.md)，再看[新版独立联调结果与责任划分](REVIEW-v1.20.zh-CN.md)：成功配置、完整证据、
 本方已修复的问题和目录待确认项均已区分；目前没有发现需对方修复的数据接口缺陷。
 
@@ -19,6 +25,7 @@ API Key 或运行我们的 Web/Agent。**
 | 3 | [请求 Schema](schemas/request.schema.json) / [响应 Schema](schemas/response.schema.json) | 完整 JSON 结构，包含可空字段和枚举；可独立于我们的 Python 项目使用 |
 | 4 | [三个任务的请求样例](#三个任务的完整输入) / [响应示例](examples/RESPONSE_EXAMPLES.md) | 对照具体数据实现和检查接口 |
 | 5 | [联调与验收步骤](VALIDATION.zh-CN.md) | 环境准备、HTTP 提交、返回数据校验和验收清单 |
+| 6 | [9.3 引擎执行限制报告](ENGINE-LIMITS-9.3.zh-CN.md) | 冻结全量负载在 16GB 目录下的三堵实测墙、复现步骤与模拟器侧建议杠杆 |
 
 [English API summary](API_PROPOSAL.md) · [Detailed findings in English](UPSTREAM_REQUESTS.md)
 
@@ -55,7 +62,7 @@ flowchart LR
 | --- | --- | --- |
 | 9.1 | [task-9.1.request.json](examples/task-9.1.request.json) | 6 条固定顺序请求；前一条终止后释放下一条，不重置部署状态 |
 | 9.2 | [task-9.2.request.json](examples/task-9.2.request.json) | 12 条不同长度、指定到达时间的请求；不重新采样或改成统一长度 |
-| 9.3 | [task-9.3.request.json](examples/task-9.3.request.json) | 10 个 DAG 节点，多模型、多副本；子节点在父节点成功结束后再等待指定间隔 |
+| 9.3 | [task-9.3.request.json](examples/task-9.3.request.json) | 613 个 DAG 节点（真实 deep-research 轨迹冻结副本，时间已按任务 horizon 归一化），32B/7B 双档、多副本；子节点在父节点成功结束后再等待指定间隔。样例保留原始冻结数据；16GB 目录的会话执行副本另做披露式 drop+clamp 适配（604 行，见[引擎限制报告](ENGINE-LIMITS-9.3.zh-CN.md)） |
 
 当前三份基线请求涉及 `llm-3b`、`llm-32b`、`llm-7b`，硬件 ID 为 `rx9070xt`、
 `w7900d`。这些名字本身不能唯一确定真实模型、版本或性能参数。请双方先确认服务端

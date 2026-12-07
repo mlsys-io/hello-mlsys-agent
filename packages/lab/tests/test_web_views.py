@@ -126,7 +126,12 @@ def test_every_view_reads_without_changing_anything(workspace_path, task):
         assert decided_round["claims"]["valid"] and decided_round["decision"]["confirmed"] and decided_round["chart"]["bars"]
         timelines = [shown[key] for key in shown if key.startswith("requests:") and shown[key]["rows"]]
         if task == "9.3":
-            assert all(t["critical_path"] and t["critical_path"][0] == "plan" for t in timelines)
+            # The chain walks back to a dependency-free root. The old hand-written
+            # sample had a root literally named "plan"; the frozen trace's roots
+            # are subagent calls (s001-c1 style), so pin the invariant, not the id.
+            assert all(t["critical_path"]
+                       and t["critical_path"][0] in {r["id"] for r in t["rows"] if not r["depends_on"]}
+                       for t in timelines)
             assert {"llm-32b", "llm-7b"} <= set(timelines[0]["lanes"])
         else:
             assert all(not t["critical_path"] for t in timelines) and "chat" in timelines[0]["lanes"]

@@ -1,4 +1,9 @@
-# Draft task; thresholds, traces and budgets are placeholders.
+# Draft task; thresholds and budgets are placeholders. Traces are now frozen
+# from real deep-research sessions (see workloads/deep_research_large.meta.yaml
+# and workloads/deep_research_small.meta.yaml for provenance and cleaning notes).
+# Shipped requests are time-normalized copies of the source timeline (one scale
+# factor per trace; arrival_ms/gap_after_deps_ms only -- workload content is
+# frozen); see the time_normalization sections in the two meta files.
 schema: mlab.v1
 id: '9.3'
 title: Workload-driven inference cluster
@@ -23,11 +28,17 @@ quality_table: quality_table.yaml
 workload_mode: dag
 frozen:
   workload_meta:
-    path: workloads/deep_research_sample.meta.yaml
-    sha256: sha256:c86c10fbcee7bfe6959ed8e62df2e95d47fc5b4e7f468a38e995048f165eb6e8
+    path: workloads/deep_research_large.meta.yaml
+    sha256: sha256:a1dc913a6d17b8c62cf30b5ca112da43d4f4ea107bd3431e2ca0e3961ea7d873
   workload_requests:
-    path: workloads/deep_research_sample.requests.jsonl
-    sha256: sha256:cbec87df2b9853b84e5c7c67fe06f66f78a910423ef8d48ed162693ebf271058
+    path: workloads/deep_research_large.requests.jsonl
+    sha256: sha256:f5a20ecdb114ed909fd1cc5b41ced14b36252f296dddc9d2c0d5160ddb84edf4
+  # Real frozen second-DAG holdout (same pipeline family, different session).
+  # Shipped here so workspace.initialize keeps these bytes instead of
+  # synthesizing a resample for this holdout name.
+  holdout_second_dag_same_distribution:
+    path: workloads/deep_research_small.requests.jsonl
+    sha256: sha256:6700a1cc9948a0833153fe0ff2b7eebf84f35ffbd27386fbdb557aaf6c45b547
 infra_options:
 - w7900d_x4
 decision_space:
@@ -51,6 +62,9 @@ decision_space:
   deployments.context_tokens:
     type: range
     min: 4096
+    # 65536 covers the frozen trace's largest request (input+output = 52,977
+    # tokens); the orchestrator's control-plane turns (up to ~177K) are
+    # excluded from the workload -- see workloads/deep_research_large.meta.yaml
     max: 65536
   deployments.replicas:
     type: range
@@ -105,4 +119,11 @@ holdouts:
 - second_dag_same_distribution
 key_metrics:
 - makespan_s
-duration_s: 300
+# Evaluation horizon. Must cover the time-normalized 150 s arrival window plus
+# the service tail: on the frozen trace the critical path runs ~1040-2200 s
+# (service-time dominated; the largest single request is 42K in / 10.5K out)
+# and queueing pushes completions above it. 3600 s lets every example candidate
+# reach completion_rate 1.0 with margin, including the concurrency-halved
+# one_dimension_change holdout. The toy sample's 300 s was sized for a 10-
+# request hand-written DAG and does not fit the real trace.
+duration_s: 3600

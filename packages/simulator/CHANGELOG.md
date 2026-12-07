@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The agent API response carries an optional `energy` list: one entry per deployment with the roofline power
+  model's `status` (`PEAK_RATE` / `CALIBRATED` / `UNAVAILABLE` + `reason`), `net_j`, `gross_j`, `j_per_request`,
+  `j_per_output_token`, `request_count` and `idle_power_declared`. Reported only for a run that succeeded; each
+  replica is charged the requests it served. The contract validates it when present, so older responses stay valid.
 - Agent catalog `mlsys-agent-catalog-v3` adds the measured Ryzen AI MAX+ 395 (`ryzen-ai-max-395`:
   125829120000 bytes of iGPU-visible GTT, 210 GB/s iGPU D2D, 24 dense FP16 TFLOPS) from the 2026-12-02
   phase-0 microbenchmarks. `mlsys-agent-catalog-v1` and `-v2` keep exactly their prior hardware support,

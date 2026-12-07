@@ -1,0 +1,357 @@
+{
+  "source_sha256": "5e13b15dd67014b1652425479a0162200fb28e96e00815e3577b7fed08142bba",
+  "model": "Original main P2P/ring alpha-beta formulas, separate by primitive and world size",
+  "parameters": [
+    {
+      "primitive": "allgather",
+      "world_size": 2,
+      "latency_us": 89.43399948972974,
+      "bandwidth_gbps": 20.907023026137246,
+      "training_samples": 6000,
+      "training_groups": 15,
+      "training_sizes": 300
+    },
+    {
+      "primitive": "allgather",
+      "world_size": 4,
+      "latency_us": 38.1571298357336,
+      "bandwidth_gbps": 24.38804349803025,
+      "training_samples": 2000,
+      "training_groups": 2,
+      "training_sizes": 40
+    },
+    {
+      "primitive": "allgather",
+      "world_size": 8,
+      "latency_us": 31.174402456073583,
+      "bandwidth_gbps": 23.87371105704254,
+      "training_samples": 1600,
+      "training_groups": 1,
+      "training_sizes": 20
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 2,
+      "latency_us": 50.90357016774824,
+      "bandwidth_gbps": 23.511286590373864,
+      "training_samples": 6000,
+      "training_groups": 15,
+      "training_sizes": 300
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 4,
+      "latency_us": 22.871306741684577,
+      "bandwidth_gbps": 24.54851515741227,
+      "training_samples": 2000,
+      "training_groups": 2,
+      "training_sizes": 40
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 8,
+      "latency_us": 16.345190382094053,
+      "bandwidth_gbps": 25.349538196393034,
+      "training_samples": 1600,
+      "training_groups": 1,
+      "training_sizes": 20
+    },
+    {
+      "primitive": "p2p",
+      "world_size": 2,
+      "latency_us": 113.59763463806738,
+      "bandwidth_gbps": 25.155739153800607,
+      "training_samples": 6000,
+      "training_groups": 15,
+      "training_sizes": 300
+    }
+  ],
+  "validation": [
+    {
+      "primitive": "allgather",
+      "world_size": 2,
+      "unseen_size": false,
+      "baseline": {
+        "groups": 15,
+        "mean_group_mape_percent": 60.992751747123826,
+        "worst_group_mape_percent": 61.701811047528615
+      },
+      "shared_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 30.01796919660683,
+        "worst_group_mape_percent": 32.8026018244931
+      },
+      "world_size_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 5.869295877869652,
+        "worst_group_mape_percent": 7.759586298722706
+      }
+    },
+    {
+      "primitive": "allgather",
+      "world_size": 2,
+      "unseen_size": true,
+      "baseline": {
+        "groups": 15,
+        "mean_group_mape_percent": 61.30188074058268,
+        "worst_group_mape_percent": 62.24982363587222
+      },
+      "shared_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 30.12306021694746,
+        "worst_group_mape_percent": 33.31731305023709
+      },
+      "world_size_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 5.531587128368982,
+        "worst_group_mape_percent": 7.897654390352392
+      }
+    },
+    {
+      "primitive": "allgather",
+      "world_size": 4,
+      "unseen_size": false,
+      "baseline": {
+        "groups": 2,
+        "mean_group_mape_percent": 60.61837710946455,
+        "worst_group_mape_percent": 66.12405141525421
+      },
+      "shared_fit": {
+        "groups": 2,
+        "mean_group_mape_percent": 34.1179601216039,
+        "worst_group_mape_percent": 38.66344106462302
+      },
+      "world_size_fit": {
+        "groups": 2,
+        "mean_group_mape_percent": 7.143622188956726,
+        "worst_group_mape_percent": 8.17550558658853
+      }
+    },
+    {
+      "primitive": "allgather",
+      "world_size": 4,
+      "unseen_size": true,
+      "baseline": {
+        "groups": 2,
+        "mean_group_mape_percent": 59.15368492944485,
+        "worst_group_mape_percent": 63.58532533822994
+      },
+      "shared_fit": {
+        "groups": 2,
+        "mean_group_mape_percent": 34.180251406090846,
+        "worst_group_mape_percent": 38.42860097588982
+      },
+      "world_size_fit": {
+        "groups": 2,
+        "mean_group_mape_percent": 6.98285511541923,
+        "worst_group_mape_percent": 8.098759560370436
+      }
+    },
+    {
+      "primitive": "allgather",
+      "world_size": 8,
+      "unseen_size": false,
+      "baseline": {
+        "groups": 1,
+        "mean_group_mape_percent": 68.85617444914644,
+        "worst_group_mape_percent": 68.85617444914644
+      },
+      "shared_fit": {
+        "groups": 1,
+        "mean_group_mape_percent": 73.96687823956648,
+        "worst_group_mape_percent": 73.96687823956648
+      },
+      "world_size_fit": {
+        "groups": 1,
+        "mean_group_mape_percent": 32.986773251589014,
+        "worst_group_mape_percent": 32.986773251589014
+      }
+    },
+    {
+      "primitive": "allgather",
+      "world_size": 8,
+      "unseen_size": true,
+      "baseline": {
+        "groups": 1,
+        "mean_group_mape_percent": 65.22529649934874,
+        "worst_group_mape_percent": 65.22529649934874
+      },
+      "shared_fit": {
+        "groups": 1,
+        "mean_group_mape_percent": 75.01366016012,
+        "worst_group_mape_percent": 75.01366016012
+      },
+      "world_size_fit": {
+        "groups": 1,
+        "mean_group_mape_percent": 31.602679277821565,
+        "worst_group_mape_percent": 31.602679277821565
+      }
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 2,
+      "unseen_size": false,
+      "baseline": {
+        "groups": 15,
+        "mean_group_mape_percent": 55.10541289170163,
+        "worst_group_mape_percent": 56.596967522004626
+      },
+      "shared_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 7.593406845352791,
+        "worst_group_mape_percent": 9.030178457384947
+      },
+      "world_size_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 4.801401190413031,
+        "worst_group_mape_percent": 6.8623197022153635
+      }
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 2,
+      "unseen_size": true,
+      "baseline": {
+        "groups": 15,
+        "mean_group_mape_percent": 54.871814391122214,
+        "worst_group_mape_percent": 56.13576144919448
+      },
+      "shared_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 7.39536898194357,
+        "worst_group_mape_percent": 8.69422698014657
+      },
+      "world_size_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 4.7900977793723145,
+        "worst_group_mape_percent": 7.021049107912826
+      }
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 4,
+      "unseen_size": false,
+      "baseline": {
+        "groups": 2,
+        "mean_group_mape_percent": 54.54940798733837,
+        "worst_group_mape_percent": 58.121739181244
+      },
+      "shared_fit": {
+        "groups": 2,
+        "mean_group_mape_percent": 90.61060355914029,
+        "worst_group_mape_percent": 98.6715293739895
+      },
+      "world_size_fit": {
+        "groups": 2,
+        "mean_group_mape_percent": 11.311704098637781,
+        "worst_group_mape_percent": 12.88120486194514
+      }
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 4,
+      "unseen_size": true,
+      "baseline": {
+        "groups": 2,
+        "mean_group_mape_percent": 53.688255917846035,
+        "worst_group_mape_percent": 56.82307977358664
+      },
+      "shared_fit": {
+        "groups": 2,
+        "mean_group_mape_percent": 86.99254319401757,
+        "worst_group_mape_percent": 94.03524554202679
+      },
+      "world_size_fit": {
+        "groups": 2,
+        "mean_group_mape_percent": 11.140373982458302,
+        "worst_group_mape_percent": 12.471828737468307
+      }
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 8,
+      "unseen_size": false,
+      "baseline": {
+        "groups": 1,
+        "mean_group_mape_percent": 52.60785660926858,
+        "worst_group_mape_percent": 52.60785660926858
+      },
+      "shared_fit": {
+        "groups": 1,
+        "mean_group_mape_percent": 189.64886908674947,
+        "worst_group_mape_percent": 189.64886908674947
+      },
+      "world_size_fit": {
+        "groups": 1,
+        "mean_group_mape_percent": 21.599832034827703,
+        "worst_group_mape_percent": 21.599832034827703
+      }
+    },
+    {
+      "primitive": "allreduce",
+      "world_size": 8,
+      "unseen_size": true,
+      "baseline": {
+        "groups": 1,
+        "mean_group_mape_percent": 51.420006850447905,
+        "worst_group_mape_percent": 51.420006850447905
+      },
+      "shared_fit": {
+        "groups": 1,
+        "mean_group_mape_percent": 181.45795225946287,
+        "worst_group_mape_percent": 181.45795225946287
+      },
+      "world_size_fit": {
+        "groups": 1,
+        "mean_group_mape_percent": 21.301955039853432,
+        "worst_group_mape_percent": 21.301955039853432
+      }
+    },
+    {
+      "primitive": "p2p",
+      "world_size": 2,
+      "unseen_size": false,
+      "baseline": {
+        "groups": 15,
+        "mean_group_mape_percent": 60.11097494113721,
+        "worst_group_mape_percent": 60.43089054992532
+      },
+      "shared_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 33.72072937232066,
+        "worst_group_mape_percent": 35.72636064977695
+      },
+      "world_size_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 4.25805175303469,
+        "worst_group_mape_percent": 6.088768619616151
+      }
+    },
+    {
+      "primitive": "p2p",
+      "world_size": 2,
+      "unseen_size": true,
+      "baseline": {
+        "groups": 15,
+        "mean_group_mape_percent": 59.91227053292568,
+        "worst_group_mape_percent": 60.586121649582516
+      },
+      "shared_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 33.63135768597441,
+        "worst_group_mape_percent": 36.126423345082195
+      },
+      "world_size_fit": {
+        "groups": 15,
+        "mean_group_mape_percent": 4.277571566864834,
+        "worst_group_mape_percent": 5.909098855409354
+      }
+    }
+  ],
+  "limitations": [
+    "One pair per primitive/world size, not per physical placement",
+    "Host synchronized primitive timing is not pure link time or proof of vLLM accuracy",
+    "No communication/compute overlap or fabric contention",
+    "Retrospective validation; the separate validation cohort was previously inspected"
+  ]
+}

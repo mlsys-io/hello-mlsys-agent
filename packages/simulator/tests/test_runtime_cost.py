@@ -16,7 +16,7 @@ from mlsys_sim.performance import AnalyticalModel
 from mlsys_sim.runtime_cost import (RUNTIME_COST_BOUNDARY, RUNTIME_COST_KIND, RUNTIME_COST_REJECTION_KIND,
     RuntimeCostModel, _nnls, fit_runtime_costs, freeze_runtime_cost_policy, load_runtime_cost,
     runtime_cost_domain, validate_runtime_cost_model)
-from mlsys_sim.schema import Experiment, SimulationError
+from mlsys_sim.schema import CommunicationCostSpec, Experiment, SimulationError
 
 
 def digest(value):
@@ -117,6 +117,22 @@ def rich_fixture():
 
 
 class RuntimeCostTests(unittest.TestCase):
+    def test_communication_costs_are_optional_in_runtime_domain(self):
+        experiment, _, _ = fixture(selected=(("prefill", 1),))
+        legacy = runtime_cost_domain(experiment)
+        self.assertNotIn("communication_costs", legacy["infra"])
+        self.assertEqual(runtime_cost._domain(legacy)[0], legacy)
+        configured = replace(experiment, infra=replace(experiment.infra, communication_costs=(
+            CommunicationCostSpec("allreduce", 2, 10, 20),)))
+        extended = runtime_cost_domain(configured)
+        self.assertEqual(extended["infra"]["communication_costs"][0]["world_size"], 2)
+        self.assertNotEqual(extended["domain_sha256"], legacy["domain_sha256"])
+        self.assertEqual(runtime_cost._domain(extended)[0], extended)
+        changed = deepcopy(extended)
+        changed["infra"]["communication_costs"][0]["latency_us"] = 11
+        with self.assertRaises(SimulationError):
+            runtime_cost._domain(changed)
+
     def test_naive_solver_sum_replays_frozen_coefficients_without_replacing_them(self):
         _, data, policy = rich_fixture()
         with patch("mlsys_sim.runtime_cost.sum", precise_sum, create=True):

@@ -135,6 +135,13 @@ def _strip_device_power(infra: dict) -> dict:
     return infra
 
 
+def _strip_default_communication_costs(infra: dict) -> dict:
+    """Keep legacy runtime domains byte-identical when no fit is selected."""
+    if infra.get("communication_costs") == []:
+        infra.pop("communication_costs")
+    return infra
+
+
 def _domain(value: Any) -> tuple[dict, Experiment]:
     required = {"schema_version", "kind", "timing_boundary", "strategy", "infra", "runtime",
                 "nominal_calibration", "domain_sha256"}
@@ -143,7 +150,9 @@ def _domain(value: Any) -> tuple[dict, Experiment]:
             or item["kind"] != _DOMAIN_KIND or item["timing_boundary"] != RUNTIME_COST_BOUNDARY):
         _error("Expected the explicit EngineCore-step runtime domain")
     strategy = _object(item["strategy"], {field.name for field in fields(StrategySpec)}, set(), "domain.strategy")
-    infra = _object(item["infra"], {field.name for field in fields(InfraSpec)}, set(), "domain.infra")
+    infra_fields = {field.name for field in fields(InfraSpec)}
+    infra = _object(item["infra"], infra_fields - {"communication_costs"},
+                    {"communication_costs"}, "domain.infra")
     runtime = _object(item["runtime"], set(_RUNTIME_FIELDS), set(), "domain.runtime")
     nominal = _object(item["nominal_calibration"], set(_NOMINAL_FIELDS), set(), "domain.nominal_calibration")
     for name in _RUNTIME_FIELDS:
@@ -163,8 +172,10 @@ def _domain(value: Any) -> tuple[dict, Experiment]:
     # both sides so the domain is power-agnostic and pre-power fixtures remain
     # byte-identical (same normalized bytes, same domain_sha256).
     _strip_device_power(normalized["infra"])
+    _strip_default_communication_costs(normalized["infra"])
     compare_item = _clone(value)
     _strip_device_power(compare_item["infra"])
+    _strip_default_communication_costs(compare_item["infra"])
     normalized["domain_sha256"] = _sha(normalized)
     if _canonical(compare_item) != _canonical(normalized):
         _error("Runtime domain data, types or checksum differ from its complete normalized configuration")
@@ -187,6 +198,7 @@ def runtime_cost_domain(experiment: Experiment) -> dict:
     # Normalize numeric configuration exactly as the ordinary parser does.
     nominal = _nominal_from_parts(body["strategy"], body["infra"], body["runtime"], body["nominal_calibration"])
     body["strategy"], body["infra"] = _clone(asdict(nominal.strategy)), _clone(asdict(nominal.infra))
+    _strip_default_communication_costs(body["infra"])
     # Power is orthogonal to runtime timing and is not part of the domain
     # identity (see _strip_device_power); strip it before the checksum.
     _strip_device_power(body["infra"])

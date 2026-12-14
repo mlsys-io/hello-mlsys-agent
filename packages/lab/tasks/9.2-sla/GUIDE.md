@@ -27,3 +27,7 @@ Replay a fixed bursty trace of mixed long and short requests on one 9070 XT. Kee
 - Measured knee below the prediction: KV preemption or swapping when VRAM runs short, continuous-batching scheduling overhead, clock throttling.
 - With 12 requests, p99 is close to the maximum and varies a lot; a single run does not show run-to-run variation.
 - The holdouts switch to short-prompt and long-prompt distributions to check whether the chosen max concurrency is still safe.
+
+## Find the load boundary
+
+Run mlab.service design on protocol-v1.20 with baseline concurrency limits 8, 12, 16 and 32. Keep the 1x verdict and goodput, then compare capacity_x and capacity_tok_s across passing designs. Record capacity_limit and capacity_runs. The search interleaves copies of the burst and divides offered output by 60 seconds. A passing search cap gives a lower bound. Predict how short and long prompt holdouts will change the boundary, replay both and revise the recommendation. These are workload-specific simulated limits. For hardware validation freeze the predictions and compare identical tested loads.

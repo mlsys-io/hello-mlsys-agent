@@ -122,7 +122,9 @@ class ScoreTests(unittest.TestCase):
 
     def test_score_answers_the_names_service_design_answers(self):
         answer = self.score([{"id": "load-12", "status": "measured", "record": self.rec}])
-        simulated = service.design({k: DESIGN[k] for k in ("task", "base", "overrides", "workload", "profile")})
+        # At one load, as this replay was: a capacity search is asked for separately on a card (a ladder of loads).
+        simulated = service.design({**{k: DESIGN[k] for k in ("task", "base", "overrides", "workload", "profile")},
+                                    "capacity": False})
         numbers = {k for k, v in simulated.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
         # Every number the simulator answers with, the card answers with too (same names, same code), except what
         # only a simulator has: an idle-free critical path is the one the replay cannot isolate.

@@ -832,7 +832,7 @@ def test_the_sampling_thread_reads_until_stopped():
 
 
 def test_unified_memory_gpu_caps_the_server_share(monkeypatch):
-    """A GB10 (arm64) shares memory with its host and panics on a kernel OOM: at most 0.4, and the 0.8 default is refused."""
+    """A GB10 (arm64) shares memory with its host and panics on a kernel OOM: at most 0.5, and the 0.8 default is refused."""
     import copy
     import platform
     import pytest
@@ -846,5 +846,8 @@ def test_unified_memory_gpu_caps_the_server_share(monkeypatch):
     default = copy.deepcopy(design); default["strategy"]["serving"].pop("gpu_memory_utilization")
     with pytest.raises(h.Unsupported):
         h.plan(default)
-    ok = copy.deepcopy(design); ok["strategy"]["serving"]["gpu_memory_utilization"] = 0.4
+    ok = copy.deepcopy(design); ok["strategy"]["serving"]["gpu_memory_utilization"] = 0.5
     assert h.plan(ok)
+    over = copy.deepcopy(design); over["strategy"]["serving"]["gpu_memory_utilization"] = 0.55
+    with pytest.raises(h.Unsupported, match="at most 0.5"):
+        h.plan(over)

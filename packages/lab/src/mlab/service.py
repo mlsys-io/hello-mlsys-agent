@@ -27,6 +27,18 @@ rules as the MLSys Research app (a path must be a decision variable of the task;
 Metric names use ``_`` for nesting (``ttft_ms_p99``), as a page column reads a
 dot as nesting. A rejected design exits 2 with the reason on stderr, so the
 measurement fails in words instead of recording empty metrics.
+
+Every metric above is measured on the workload as it is (load 1x). A trace's fixed
+work over the task's fixed window makes goodput the same for every design that meets
+the SLA, so ``design`` also searches **capacity** (``mlab.capacity``): the highest load
+multiple k -- k interleaved copies of the trace, k times its output tokens per window --
+at which the design still meets the task's constraints. It adds ``capacity_x``,
+``capacity_tok_s`` (goodput at k), ``capacity_req_s`` (requests per second of the window
+at k), ``capacity_limit`` (in words, what broke first just above k) and ``capacity_runs``
+(simulator runs, the 1x run included). Input ``capacity``: absent = on for goodput or
+throughput objectives on open-loop traces without dependencies (9.2), off otherwise;
+``false`` = off (the answer is exactly the one without the search); ``true`` = on
+(a DAG or sequential trace fails in words); ``{"max_x": 32}`` = on, capped at 32x (<= 64).
 """
 
 import copy
@@ -105,6 +117,7 @@ def design(payload):
     seed = payload.get("seed", 42)
     if type(seed) is not int:
         raise ServiceError("E_SCHEMA", "seed is an integer")
+    switch, max_x = _capacity_switch(payload.get("capacity"))
     spec = jobs.templates({"task": task, **profile_payload})
     templates = {t["id"]: t for t in spec["templates"]}
     if base not in templates:
@@ -123,7 +136,7 @@ def design(payload):
     if isinstance(objective.get("value"), (int, float)) and not isinstance(objective.get("value"), bool):
         flat["objective_value"] = objective["value"]
     profile = spec.get("profile", {}).get("id", "")
-    return {
+    answer = {
         **flat,
         "schema": SCHEMA, "task": task, "design": candidate["id"], "base": base, "overrides": overrides,
         "workload": workload, "status": row.get("status"),
@@ -132,6 +145,63 @@ def design(payload):
         "measured_on": f"MLSys simulator {out.get('simulator_version', '?')} · {profile} · task {task}, "
                        f"{workload} workload, seed {seed}",
     }
+    if switch != "off":
+        found = _capacity(task, candidate, seed, workload, profile_payload, row, switch, max_x)
+        if found:
+            answer.update(found)
+            answer["measured_on"] += (f"; capacity: highest load meeting the SLA, {found['capacity_runs']} "
+                                      "simulator runs (k copies of the trace interleaved in its arrival cycle)")
+    return answer
+
+
+def _capacity_switch(value):
+    """``capacity`` from the input: ("auto" | "on" | "off", max_x). Default auto: on for goodput/throughput tasks."""
+    from .capacity import MAX_X
+    if isinstance(value, str):
+        try:
+            value = json.loads(value) if value.strip() else None
+        except ValueError:
+            raise ServiceError("bad_capacity", 'capacity is true, false or {"max_x": <1..64>}') from None
+    if value is None:
+        return "auto", MAX_X
+    if isinstance(value, bool):
+        return ("on" if value else "off"), MAX_X
+    if isinstance(value, dict) and set(value) <= {"max_x"}:
+        max_x = value.get("max_x", MAX_X)
+        if isinstance(max_x, (int, float)) and not isinstance(max_x, bool) and 1 <= max_x <= MAX_X:
+            return "on", max_x
+    raise ServiceError("bad_capacity", f'capacity is true, false or {{"max_x": <1..{MAX_X}>}}')
+
+
+def _capacity(task, candidate, seed, workload, profile_payload, base_row, switch, max_x):
+    """The capacity search (mlab.capacity) for one design; None when the default is off for this task."""
+    from . import capacity, jobs
+    from .backends.simulator_http import SimulatorInProcessClient
+    from .core.io import hashed, inside
+    with jobs._exercise(task, jobs._profile(profile_payload)) as lab:
+        frozen = lab.task["frozen"]["workload_requests" if workload == "development" else f"holdout_{workload}"]
+        task_dir = lab.root / "task"
+        text = inside(task_dir, frozen["path"]).read_text(encoding="utf-8")
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+        why = capacity.unsupported(lab.task.get("workload_mode"), rows)
+        if switch == "auto" and (why or lab.task["objective"].get("metric") not in capacity.CAPACITY_OBJECTIVES):
+            return None
+        if why:
+            raise ServiceError("bad_capacity", f"task {task} has no capacity search: {why}")
+        validated = lab.validate_candidate(candidate, seed)
+        client = SimulatorInProcessClient()
+        holdout = None if workload == "development" else workload
+
+        def run(count):
+            path = task_dir / "capacity" / f"{workload}-{count}.requests.jsonl"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n"
+                                    for r in capacity.tile(rows, count)), encoding="utf-8")
+            reference = {"path": path.relative_to(task_dir).as_posix(), "sha256": hashed(path)}
+            return jobs._judged_run(lab, client, validated, seed, workload, holdout, reference, {},
+                                    label=f"{validated['id']}:{seed}:{workload}:capacity-{count}")
+
+        return capacity.search(run, rows, base_row, lab.task["duration_s"], max_x)
 
 
 def _task(payload):

@@ -228,11 +228,39 @@ def _resample_traces(lab, resamples):
     return traces
 
 
-def evaluate(payload):
+def _judged_run(lab, client, candidate, seed, workload, holdout, reference, extra, label=None):
+    """One validated candidate on one trace: simulate it, then judge it against the task's performance constraints.
+
+    The one place `evaluate` (and the capacity search in mlab.service) turns a simulator run into a result row.
+    `reference` ({"path" relative to task/, "sha256"}) replaces the workload's frozen trace; `label` names the
+    simulator request (default "<candidate>:<seed>:<workload>")."""
     from .backends.simulator_backend import request_bytes
-    from .backends.simulator_http import SimulatorAPIError, SimulatorInProcessClient
-    from .core.io import LabError
+    from .backends.simulator_http import SimulatorAPIError
     from .core.metrics import get_metric, verdict
+    objective = lab.task["objective"]
+    spec = lab.make_spec(candidate, seed, 0, "holdout" if holdout else "development", holdout, reference)
+    row = {"candidate_id": candidate["id"], "seed": seed, "workload": workload, **extra}
+    try:
+        raw_request = request_bytes(lab.root, spec, label or f"{candidate['id']}:{seed}:{workload}",
+                                    lab.config["simulator_service"])
+        result = client.simulate(raw_request)["result"]
+    except SimulatorAPIError as error:
+        return {**row, "status": "rejected",
+                "error": {"code": error.error.get("code", "E_SIMULATOR"), "message": str(error)[:400]}}
+    judged, constraints = verdict(result["metrics"], lab.task, {"passes_floor": True},
+                                  result["status"], result["failure_class"])
+    value = get_metric(result["metrics"], objective["metric"]) if objective.get("metric") else None
+    return {**row, "status": result["status"], "failure_class": result["failure_class"],
+            "meets_constraints": judged == "constraints_met",
+            "metrics": _flat_metrics(result["metrics"]),
+            "constraints": [{k: c.get(k) for k in ("metric", "op", "value", "observed", "met")}
+                            for c in constraints if c.get("value") is not None],
+            "objective": {**objective, "value": value}}
+
+
+def evaluate(payload):
+    from .backends.simulator_http import SimulatorInProcessClient
+    from .core.io import LabError
     candidates = payload.get("candidates")
     seeds = payload.get("seeds", [42])
     workloads = payload.get("workloads", ["development"])
@@ -252,8 +280,6 @@ def evaluate(payload):
         if unknown:
             raise JobError("E_SCHEMA", f"unknown workloads {unknown}; use development or {lab.task['holdouts']}")
         traces = _resample_traces(lab, resamples)
-        objective = lab.task["objective"]
-        settings = lab.config["simulator_service"]
         # Named workloads first, exactly as before; then each resample, run on its own frozen reference.
         runs = [(workload, None if workload == "development" else workload, None, {}) for workload in workloads]
         runs += [(trace["workload"], trace["workload"], trace["reference"],
@@ -269,24 +295,7 @@ def evaluate(payload):
                 continue
             for seed in seeds:
                 for workload, holdout, reference, extra in runs:
-                    spec = lab.make_spec(candidate, seed, 0, "holdout" if holdout else "development", holdout, reference)
-                    row = {"candidate_id": candidate["id"], "seed": seed, "workload": workload, **extra}
-                    try:
-                        raw_request = request_bytes(lab.root, spec, f"{candidate['id']}:{seed}:{workload}", settings)
-                        result = client.simulate(raw_request)["result"]
-                    except SimulatorAPIError as error:
-                        results.append({**row, "status": "rejected",
-                                        "error": {"code": error.error.get("code", "E_SIMULATOR"), "message": str(error)[:400]}})
-                        continue
-                    judged, constraints = verdict(result["metrics"], lab.task, {"passes_floor": True},
-                                                  result["status"], result["failure_class"])
-                    value = get_metric(result["metrics"], objective["metric"]) if objective.get("metric") else None
-                    results.append({**row, "status": result["status"], "failure_class": result["failure_class"],
-                                    "meets_constraints": judged == "constraints_met",
-                                    "metrics": _flat_metrics(result["metrics"]),
-                                    "constraints": [{k: c.get(k) for k in ("metric", "op", "value", "observed", "met")}
-                                                    for c in constraints if c.get("value") is not None],
-                                    "objective": {**objective, "value": value}})
+                    results.append(_judged_run(lab, client, candidate, seed, workload, holdout, reference, extra))
     import mlsys_sim
     described = [{key: trace[key] for key in ("workload", "seed", "variant", "base_sha256", "requests")}
                  | {"trace_sha256": trace["reference"]["sha256"]} for trace in traces]

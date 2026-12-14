@@ -1,0 +1,133 @@
+schema: mlab.v1
+id: deep_research_large
+mode: dag
+status: candidate
+source: >
+  Frozen from a local coding-agent deep-research session (identifiers
+  redacted; light pass, see privacy note). The original run is a
+  literature-research pipeline: decompose -> web search -> source
+  extraction -> adversarial claim verification (3 voters per claim,
+  >=2/3 refutations kill the claim) -> synthesis, run as
+  2 workflow control node(s).
+requests_file: deep_research_large.requests.jsonl
+requests_file_alt: deep_research_large.rolebased.requests.jsonl
+# prompts_file: redacted first-prompt texts are intentionally NOT shipped with the task
+# (pending manual privacy review); they live in the course working directory
+# frozen-traces-20261205/large/prompts_redacted.jsonl
+sha256:
+  deep_research_large.requests.jsonl: f5a20ecdb114ed909fd1cc5b41ced14b36252f296dddc9d2c0d5160ddb84edf4
+  deep_research_large.rolebased.requests.jsonl: c0a3691d672b39bfa5703fffd4038c96977e9c041a690708aef051ffaedfc2f2
+# The sha256s above are the TIME-NORMALIZED shipped copies; the real-time
+# source bytes (and their shas) live in the course working directory
+# frozen-traces-20261205/large/ as the provenance archive. See time_normalization.
+structure:
+  controllers: {"c0": 380, "c1": 233}
+  workflows: ["wf_521b6cc2-9c3", "wf_d2799b03-3f5"]
+  subagent_units: 179
+  subagents_by_role: {"decomposer": 2, "web_searcher": 12, "source_extractor": 47, "claim_verifier": 117, "synthesizer": 1}
+  total_requests: 613
+  max_input_plus_output: 52977
+  window_ms: 15406021            # full session window incl. control-plane calls (04:36 -> 08:53 UTC)
+  subagent_arrival_window_ms: 3252792   # real-time span of the shipped subagent arrivals (pre-normalization)
+
+time_normalization:
+  note: >
+    The shipped requests files are a time-normalized copy of the source
+    timeline: arrival_ms and gap_after_deps_ms are scaled by ONE factor per
+    trace so the arrival window fits the task's evaluation horizon.
+    Everything that defines the frozen workload -- request ids, token counts,
+    target models, depends_on edges, controller/subagent/prefix groups, file
+    order -- is untouched. Rationale: the task's DAG semantics are
+    schedule-driven ("Finite DAG runs do not use arrival windows",
+    mlsys_sim/dag.py; the hand-written contract sample uses arrival_max=0);
+    with the source's real-time interactive spacing (~54 min), makespan_s
+    would be arrival-dominated and requests would truncate under the horizon.
+  source_subagent_window_ms: 3252792
+  scale_factor: 0.046114         # = 150000 / 3252792
+  normalized_window_ms: 150000
+  script: frozen-traces-20261205/normalize_for_task.py (course working dir; original real-time files unchanged there)
+control_plane:
+  note: >
+    The orchestrator (root session) made 67 calls of its
+    own (context p50 131,617, max
+    177,440 tokens, 2026-09-06 04:36:16.655000+00:00 ->
+    2026-09-06 08:53:02.676000+00:00). They are the harness/control-plane load and
+    are EXCLUDED from the
+    schedulable workload -- a ~178K-token context is not physically servable on the 48 GB target hardware under most precisions, and the 9.3 exercise schedules the subagent DAG. The control planes release moments are still encoded in sub-agent arrival times.
+  quorum: claim_verifier runs as 3 voters per claim (>=2/3 refutations
+    kill the claim); voters are parallel within a claim group and the join
+    is the synthesizer fan-in. Claim-level grouping is NOT encoded in v1
+    edges (stage fan-in approximates it).
+tier_strategies:
+  strategy_1_context_quantile:
+    file: requests.jsonl
+    rule: >
+      top 26% of requests ranked by input_tokens
+      (total context incl. cached) -> llm-32b, the rest -> llm-7b;
+      n_32b = round(frac * total_requests); ties broken deterministically
+      by request_id
+    n_32b: 159
+    cutoff_context_tokens: 25393
+    ties_at_cutoff: 1
+    mix: {"llm-7b": 454, "llm-32b": 159}
+  strategy_2_role_based:
+    file: requests.rolebased.jsonl
+    rule: >
+      orchestrator / source_extractor / claim_verifier / synthesizer
+      -> llm-32b; decomposer / web_searcher -> llm-7b
+    mix: {"llm-7b": 43, "llm-32b": 570}
+semantics:
+  granularity: one request == one model call (serving-engine unit)
+  input_tokens: total context = input + cache_read + cache_creation
+    (prompt length including RAG retrieval context)
+  output_tokens_target: observed output tokens of that call
+  arrival_ms: only on dependency-free nodes (observed release moment, scaled
+    by time_normalization.scale_factor; ms from trace start); dep nodes are
+    scheduled by parent completion + gap_after_deps_ms
+  gap_after_deps_ms: max(0, observed_own_arrival - max(observed_dep_arrival)),
+    scaled by the same factor; simulator adds parent service time on top
+    (conservative overestimate; no per-call latency data exists in the source trace)
+  depends_on: sequential chaining inside a subagent; stage fan-in edges are
+    applied only where the prior stage's last call completed BEFORE the
+    dependent's first call (stages overlap in the real run -- a hard barrier
+    on the whole stage would be false and topologically backward); when the
+    orchestrator is excluded, decomposers are open-loop arrivals at spawn
+    time (arrival_ms carries the control plane's release moment)
+  prefix_group: >
+    shared cacheable prefix per controller (system prompt + research
+    question): rag-orch / rag-c0 / rag-c1
+privacy: >
+  Light redaction pass only (usernames, emails, user dirs/paths, API
+  keys/tokens, private-key blocks, hosts, IPs, UUIDs, long hex ids).
+  NOT a full anonymization review: the upstream dataset README prohibits
+  publication without a separate redaction pass. Manually review
+  prompts_redacted.jsonl before publishing.
+deduplication:
+  source rows seen: 2083
+  identical-usage duplicates removed: 137
+    (the same call logged twice with identical values; first occurrence kept)
+  start-artifact rows filtered: 1216
+    (output_tokens=0 entries sharing the exact input/cache context of a
+    completed entry in the same session -- call-start artifacts, not calls)
+  aborted zero-usage rows filtered: 50
+    (service_tier null, all-zero usage at run end)
+  genuinely prefill-only calls kept: 0
+  calls kept: 680
+    (after dedup/artifact/abort filtering; minus the 67 excluded orchestrator
+    calls -> 613 subagent requests shipped in the requests files)
+caveats:
+  - stage fan-in approximates real provenance (claim -> extractor edges
+    are not encoded); quorum structure is described here, not in edges
+  - >
+    aborted calls: 50 zero-usage rows (service_tier
+    null, clustered at run end) were filtered; subagents whose only calls
+    were zero-usage are absent from the trace. Zero-usage rows by workflow:
+    {"root": 3, "wf_d2799b03-3f5": 47} -- a workflow affected here
+    ended incomplete (no synthesis join); the trace freezes the run as it
+    actually happened
+  - orchestrator tail includes post-workload synthesis calls (sparse/late)
+  - gaps do not subtract dependency service time
+  - input/output tokens are observed API usage; replay on real hardware
+    will differ (tokenizer, sampling, tool loops)
+  - genuinely repeated identical calls (same context AND same output) are
+    indistinguishable from double-logging and were collapsed

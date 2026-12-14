@@ -177,31 +177,17 @@ def _capacity(task, candidate, seed, workload, profile_payload, base_row, switch
     """The capacity search (mlab.capacity) for one design; None when the default is off for this task."""
     from . import capacity, jobs
     from .backends.simulator_http import SimulatorInProcessClient
-    from .core.io import hashed, inside
     with jobs._exercise(task, jobs._profile(profile_payload)) as lab:
-        frozen = lab.task["frozen"]["workload_requests" if workload == "development" else f"holdout_{workload}"]
-        task_dir = lab.root / "task"
-        text = inside(task_dir, frozen["path"]).read_text(encoding="utf-8")
-        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-        why = capacity.unsupported(lab.task.get("workload_mode"), rows)
-        if switch == "auto" and (why or lab.task["objective"].get("metric") not in capacity.CAPACITY_OBJECTIVES):
+        if switch == "auto" and lab.task["objective"].get("metric") not in capacity.CAPACITY_OBJECTIVES:
             return None
-        if why:
-            raise ServiceError("bad_capacity", f"task {task} has no capacity search: {why}")
         validated = lab.validate_candidate(candidate, seed)
-        client = SimulatorInProcessClient()
         holdout = None if workload == "development" else workload
-
-        def run(count):
-            path = task_dir / "capacity" / f"{workload}-{count}.requests.jsonl"
-            path.parent.mkdir(exist_ok=True)
-            path.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n"
-                                    for r in capacity.tile(rows, count)), encoding="utf-8")
-            reference = {"path": path.relative_to(task_dir).as_posix(), "sha256": hashed(path)}
-            return jobs._judged_run(lab, client, validated, seed, workload, holdout, reference, {},
-                                    label=f"{validated['id']}:{seed}:{workload}:capacity-{count}")
-
-        return capacity.search(run, rows, base_row, lab.task["duration_s"], max_x)
+        try:
+            result = jobs.search_capacity(lab, SimulatorInProcessClient(), validated, seed, workload, holdout,
+                                          None, base_row, max_x)
+        except jobs.JobError as error:
+            raise ServiceError("bad_capacity", f"task {task} has no capacity search: {error}") from error
+        return result
 
 
 def _task(payload):

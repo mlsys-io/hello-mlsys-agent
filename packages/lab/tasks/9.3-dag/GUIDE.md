@@ -26,3 +26,30 @@ Given a frozen deep-research trace (several subagents whose requests go to a 32B
 
 - Cross-GPU communication overhead, scheduling overhead, KV preemption and swapping, and clock throttling all make measured wall-clock time longer than simulated.
 - When real hardware can measure only part of the configuration, mark the rest as extrapolated; it is not a measured conclusion.
+
+## Replay the full chapter traces with mlab.jobs
+
+Use the in-tree simulator and explicitly select `native-dag-v1` in the jobs API. The default workspace and HTTP exercise still use the short sample. From the repository root, run
+
+```sh
+python - <<'PY'
+from mlab import jobs
+p = {"task": "9.3", "profile": "native-dag-v1"}
+design = jobs.templates(p)["templates"][2]
+design["pools"]["32B"].update(devices=["gpu0","gpu1","gpu2"], max_concurrency=6, kv_budget_gib=28)
+design["pools"]["7B"].update(devices=["gpu3"], max_concurrency=8, kv_budget_gib=36, weight_precision="INT4")
+for pool in design["pools"].values():
+    pool.update(chunked_prefill_tokens=64, kv_precision="FP8")
+print(jobs.evaluate({**p, "candidates": [design], "workloads": ["development", "second_trace"]}))
+PY
+```
+
+Each pool owns exclusive devices. Replicas equal device count divided by `tp`. Concurrency applies per replica, KV GiB per rank. The four assumed 48 GiB cards and analytical model geometry are frozen in `native/pools.json`. There is no hardware calibration or quality evaluation.
+
+The 613-request development and 292-request second traces preserve the shipped lengths, normalized times, model assignments and dependencies. Seed 42 is fixed. Rank completed designs by makespan within each workload. Set `ledger` to true for the node and device records. Follow `observed_completion_chain` backwards from the last completion. Release, queue and execution seconds on this chain sum to makespan. Execution includes interruptions. Independent service times are unavailable, so `critical_path_s` stays null.
+
+To check the 63 development and 9 second-trace configurations against a trusted textbook checkout, run
+
+```sh
+python packages/lab/scripts/verify_ch93.py ../hello-mlsys/code/part2-ai-design/chapter9-3 --workers 4
+```

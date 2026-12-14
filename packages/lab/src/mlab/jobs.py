@@ -90,6 +90,7 @@ def calibrate(payload):
     if not loop_path.exists():
         raise JobError("E_UNAVAILABLE", "calibrate needs the full hello-mlsys-agent checkout (scripts/calibration/loop.py)")
     import importlib.util
+
     import yaml
     spec = importlib.util.spec_from_file_location("hello_mlsys_calibration_loop", loop_path)
     loop = importlib.util.module_from_spec(spec)
@@ -161,6 +162,11 @@ def _flat_metrics(metrics):
 
 
 def templates(payload):
+    from .backends import native_dag
+    if payload.get("profile") == native_dag.PROFILE:
+        if payload.get("task") != "9.3":
+            raise JobError("E_SCHEMA", "native-dag-v1 is for 9.3")
+        return native_dag.templates()
     from .core.io import load
     with _exercise(payload.get("task"), _profile(payload)) as lab:
         task = lab.task
@@ -258,7 +264,45 @@ def _judged_run(lab, client, candidate, seed, workload, holdout, reference, extr
             "objective": {**objective, "value": value}}
 
 
+def search_capacity(lab, client, candidate, seed, workload, holdout, reference, base_row, max_x, *, details=False):
+    """Reuse the base verdict and tile exactly the same frozen trace for every probe."""
+    from . import capacity
+    from .core.io import hashed, inside
+    task_dir = lab.root / "task"
+    frozen = reference or lab.task["frozen"]["holdout_" + holdout if holdout else "workload_requests"]
+    source = inside(task_dir, frozen["path"])
+    if hashed(source) != frozen["sha256"]:
+        raise JobError("E_FROZEN_CHANGED", "Capacity trace changed")
+    rows = [json.loads(line) for line in source.read_text().splitlines() if line.strip()]
+    why = capacity.unsupported(lab.task["workload_mode"], rows)
+    if why:
+        raise JobError("E_SCHEMA", why)
+
+    def run(count):
+        path = task_dir / "capacity" / f"{frozen['sha256'][7:]}-{count}.requests.jsonl"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n"
+                                for r in capacity.tile(rows, count)), encoding="utf-8")
+        tiled = {"path": path.relative_to(task_dir).as_posix(), "sha256": hashed(path)}
+        return _judged_run(lab, client, candidate, seed, workload, holdout, tiled, {},
+                           label=f"{candidate['id']}:{seed}:{workload}:capacity-{count}")
+
+    return capacity.search(run, rows, base_row, lab.task["duration_s"], max_x, **({"details": True} if details else {}))
+
+
 def evaluate(payload):
+    from .backends import native_dag
+    if payload.get("profile") == native_dag.PROFILE:
+        return native_dag.evaluate(payload)
+    from . import capacity
+    option = payload.get("capacity", False)
+    max_x = None
+    if option is not False:
+        if payload.get("task") != "9.2" or not (option is True or isinstance(option, dict) and set(option) <= {"max_x"}):
+            raise JobError("E_SCHEMA", "capacity requires task 9.2 and true, false or {max_x}")
+        max_x = capacity.MAX_X if option is True else option.get("max_x", capacity.MAX_X)
+        if type(max_x) not in (int, float) or not 1 <= max_x <= capacity.MAX_X:
+            raise JobError("E_SCHEMA", f"max_x must be in [1, {capacity.MAX_X}]")
     from .backends.simulator_http import SimulatorInProcessClient
     from .core.io import LabError
     candidates = payload.get("candidates")
@@ -295,7 +339,12 @@ def evaluate(payload):
                 continue
             for seed in seeds:
                 for workload, holdout, reference, extra in runs:
-                    results.append(_judged_run(lab, client, candidate, seed, workload, holdout, reference, extra))
+                    row = _judged_run(lab, client, candidate, seed, workload, holdout, reference, extra)
+                    if max_x and row["status"] != "rejected":
+                        row.update(search_capacity(lab, client, candidate, seed, workload, holdout, reference, row, max_x, details=True))
+                    results.append(row)
+    if max_x:
+        capacity.rank(results)
     import mlsys_sim
     described = [{key: trace[key] for key in ("workload", "seed", "variant", "base_sha256", "requests")}
                  | {"trace_sha256": trace["reference"]["sha256"]} for trace in traces]

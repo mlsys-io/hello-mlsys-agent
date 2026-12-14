@@ -22,6 +22,20 @@ Replay a fixed bursty trace of mixed long and short requests on one 9070 XT. Kee
 - In a round's bar chart, read how far p99 is from the SLA line; in the request timeline, check whether long requests block short ones.
 - When comparing simulator and hardware results, read the per-request ratios: did all requests shift, or only the slowest few?
 
+## Compare SLA capacity in a batch
+
+When two designs both deliver 22.4 tok/s, compare how much additional load each can handle. With the in-tree simulator installed, run
+
+```python
+from mlab import jobs
+p = {"task": "9.2", "profile": "protocol-v1.21"}
+designs = jobs.templates(p)["templates"]
+for row in jobs.evaluate({**p, "candidates": designs, "capacity": True})["results"]:
+    print(row["candidate_id"], row["capacity_rank"], row.get("capacity_x"), row.get("capacity_limit"))
+```
+
+The fixed-trace objective stays available. Each workload and seed has its own descending capacity ranking. Equal demonstrated loads tie. Rejected designs and designs failing at 1× receive no rank. A true `capacity_capped` means the highest tested load passed and only a lower bound is known. Use `"capacity": {"max_x": 4}` to shorten the search. Omitting the option skips extra simulations.
+
 ## Common discrepancies
 
 - Measured knee below the prediction: KV preemption or swapping when VRAM runs short, continuous-batching scheduling overhead, clock throttling.

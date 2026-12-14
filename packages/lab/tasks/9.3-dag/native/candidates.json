@@ -1,0 +1,89 @@
+[
+  {
+    "id": "tp2_bf16",
+    "pools": {
+      "32B": {
+        "devices": [
+          "gpu0",
+          "gpu1"
+        ],
+        "tp": 2,
+        "weight_precision": "BF16",
+        "kv_precision": "BF16",
+        "kv_budget_gib": 8,
+        "max_concurrency": 1,
+        "chunked_prefill_tokens": 512
+      },
+      "7B": {
+        "devices": [
+          "gpu2",
+          "gpu3"
+        ],
+        "tp": 1,
+        "weight_precision": "FP8",
+        "kv_precision": "BF16",
+        "kv_budget_gib": 30,
+        "max_concurrency": 4,
+        "chunked_prefill_tokens": 512
+      }
+    }
+  },
+  {
+    "id": "fp8_single",
+    "pools": {
+      "32B": {
+        "devices": [
+          "gpu0"
+        ],
+        "tp": 1,
+        "weight_precision": "FP8",
+        "kv_precision": "BF16",
+        "kv_budget_gib": 14,
+        "max_concurrency": 1,
+        "chunked_prefill_tokens": 512
+      },
+      "7B": {
+        "devices": [
+          "gpu1",
+          "gpu2",
+          "gpu3"
+        ],
+        "tp": 1,
+        "weight_precision": "FP8",
+        "kv_precision": "BF16",
+        "kv_budget_gib": 30,
+        "max_concurrency": 4,
+        "chunked_prefill_tokens": 512
+      }
+    }
+  },
+  {
+    "id": "int4_single",
+    "pools": {
+      "32B": {
+        "devices": [
+          "gpu0"
+        ],
+        "tp": 1,
+        "weight_precision": "INT4",
+        "kv_precision": "BF16",
+        "kv_budget_gib": 20,
+        "max_concurrency": 1,
+        "chunked_prefill_tokens": 512
+      },
+      "7B": {
+        "devices": [
+          "gpu1",
+          "gpu2",
+          "gpu3"
+        ],
+        "tp": 1,
+        "weight_precision": "FP8",
+        "kv_precision": "BF16",
+        "kv_budget_gib": 30,
+        "max_concurrency": 4,
+        "chunked_prefill_tokens": 512
+      }
+    }
+  }
+]

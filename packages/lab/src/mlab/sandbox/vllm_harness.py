@@ -41,6 +41,7 @@ import itertools
 import json
 import math
 import os
+import platform
 import re
 import signal
 import socket
@@ -75,6 +76,9 @@ class Unsupported(Exception):
     """The design uses a setting the sandbox cannot reproduce faithfully."""
 
 
+UNIFIED_MAX_SHARE = 0.5
+
+
 def plan(spec):
     """The vLLM engine arguments for a design, or Unsupported naming what cannot be reproduced."""
     strategy = spec["strategy"]
@@ -98,6 +102,14 @@ def plan(spec):
         raise Unsupported("a KV-cache fraction is not a vLLM setting; use the memory utilization or a KV budget")
     if strategy.get("speculative"):
         raise Unsupported("speculative decoding is not available in the sandbox")
+    # A GB10 (arm64, unified memory) shares one memory with its host: vLLM's share is of the WHOLE box, and a kernel OOM
+    # there panics it (2026-12-13, gx10-548e). So on arm64 the server may take at most UNIFIED_MAX_SHARE, and a design
+    # that leaves the share at vLLM's 0.8 default is refused too (2026-12-15). 0.5 is the task decision space's floor
+    # (serving.gpu_memory_utilization 0.5-0.95), so it is the one share a GB10 runs: ~60 of 121 GB, one design per box.
+    share = float(serving.get("gpu_memory_utilization", 0.8))
+    if platform.machine() in ("aarch64", "arm64") and share > UNIFIED_MAX_SHARE:
+        raise Unsupported("on a unified-memory GPU (GB10) the server may use at most %g of the box's memory, so it "
+                          "never starves the host; this design asks %g" % (UNIFIED_MAX_SHARE, share))
     context = int(deployment["context_tokens"])
     chunk = serving.get("chunked_prefill_tokens")
     args = ["--dtype", "bfloat16", "--max-model-len", str(context),

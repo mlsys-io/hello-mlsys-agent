@@ -245,6 +245,8 @@ class RunResponse(Data):
     per_device: list[DeviceRecord]
     unsupported_fields: dict[str, str]
     logs: list[str]
+    # Optional per-deployment roofline energy (simulator agent API); older responses omit it.
+    energy: list[dict] | None = None
 
 
 def check_response(request_bytes, payload):

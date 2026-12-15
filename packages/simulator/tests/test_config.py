@@ -74,6 +74,16 @@ class ConfigTests(unittest.TestCase):
         self.assert_invalid({"strategy": {"pipeline_parallel_size": 2, "stage_layers": [3, 2]},
                              "infra": {"devices": [{"id": "a"}, {"id": "b"}]}})
 
+    def test_tp8_is_supported_with_eight_devices(self):
+        exp = experiment_from_dict({"strategy": {"tensor_parallel_size": 8},
+                                    "infra": {"devices": [{"id": f"gpu{i}"} for i in range(8)]}})
+        self.assertEqual(exp.strategy.tensor_parallel_size, 8)
+        self.assert_invalid({"strategy": {"tensor_parallel_size": 8},
+                             "infra": {"devices": [{"id": f"gpu{i}"} for i in range(7)]}})
+        self.assert_invalid({"strategy": {"tensor_parallel_size": 16},
+                             "infra": {"devices": [{"id": f"gpu{i}"} for i in range(16)]}},
+                            "UNSUPPORTED_MECHANISM")
+
     def test_unsupported_backends_and_modes_are_explicit(self):
         self.assert_invalid({"calibration": {"backend": "measured"}}, "UNSUPPORTED_MECHANISM")
         self.assert_invalid({"strategy": {"preemption": "nvme_swap"}}, "UNSUPPORTED_MECHANISM")

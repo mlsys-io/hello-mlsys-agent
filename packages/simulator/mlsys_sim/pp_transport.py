@@ -10,6 +10,7 @@ import math
 from typing import Any, NoReturn
 
 from .layout import exact_storage_bytes
+from .communication_costs import coefficients
 from .schema import Experiment, SimulationError, StepEstimate
 
 
@@ -136,10 +137,13 @@ def estimate_pipeline_transfer(experiment: Experiment, query_tokens,
         communication_model = PPCommunicationModel(experiment)
     if communication_model is not None and descriptor is None:
         _fail("Communication Profiles are confined to native PP boundaries")
-    bandwidth = infra.link_bandwidth_gbps * 1e6
+    p2p_latency_us, p2p_bandwidth_gbps = (coefficients(infra, "p2p", 2)
+                                          if communication_model is None else
+                                          (infra.link_latency_us, infra.link_bandwidth_gbps))
+    bandwidth = p2p_bandwidth_gbps * 1e6
     if not math.isfinite(bandwidth) or bandwidth <= 0:
         _fail("Effective PP link bandwidth must be positive and finite", "INVALID_CONFIG")
-    latency = infra.link_latency_us / 1000
+    latency = p2p_latency_us / 1000
     if not math.isfinite(latency) or latency < 0:
         _fail("PP link latency must be nonnegative and finite", "INVALID_CONFIG")
     parts = []
@@ -161,8 +165,12 @@ def estimate_pipeline_transfer(experiment: Experiment, query_tokens,
                 component.update(p2p_rank_estimates=estimates, receiver_allgather_estimate=gather_estimate)
             else:
                 p2p = latency + tensor["wire_bytes_per_rank"] / bandwidth
-                gather = ((tp - 1) * latency + (tp - 1) / tp * tensor["full_bytes"] / bandwidth
-                          if tensor["receiver_allgather"] else 0.0)
+                if tensor["receiver_allgather"]:
+                    gather_latency_us, gather_bandwidth_gbps = coefficients(infra, "allgather", tp)
+                    gather = ((tp - 1) * gather_latency_us / 1000
+                              + (tp - 1) / tp * tensor["full_bytes"] / (gather_bandwidth_gbps * 1e6))
+                else:
+                    gather = 0.0
             component.update(p2p_ms=p2p, receiver_allgather_ms=gather, duration_ms=p2p + gather)
             parts.append(component)
         duration = sum(part["duration_ms"] for part in parts)

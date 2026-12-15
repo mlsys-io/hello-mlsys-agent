@@ -52,6 +52,8 @@ def experiment_dict(experiment: Experiment | dict) -> dict:
     value = asdict(experiment) if isinstance(experiment, Experiment) else deepcopy(experiment)
     if isinstance(value.get("strategy"), dict):
         _omit_default_controls(value["strategy"])
+    if isinstance(value.get("infra"), dict) and value["infra"].get("communication_costs", ()) in ((), []):
+        value["infra"].pop("communication_costs", None)
     if isinstance(value.get("calibration"), dict):
         _omit_default_costs(value["calibration"])
     infra = value.get("infra")

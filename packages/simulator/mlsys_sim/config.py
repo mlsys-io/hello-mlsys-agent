@@ -7,7 +7,7 @@ from pathlib import Path
 import types
 import typing
 
-from .schema import Experiment, SimulationError
+from .schema import CalibrationSpec, Experiment, InfraSpec, SimulationError, StrategySpec
 
 
 def _invalid(path, message):
@@ -151,8 +151,8 @@ def validate_experiment(experiment: Experiment) -> None:
     if strategy.preemption == "swap" and memory.cpu_swap_bytes <= 0:
         _invalid("strategy.memory.cpu_swap_bytes", "swap requires a positive host capacity")
     tp, pp = strategy.tensor_parallel_size, strategy.pipeline_parallel_size
-    if tp not in (1, 2, 4):
-        raise SimulationError("UNSUPPORTED_MECHANISM", "supported TP degrees are 1, 2, and 4")
+    if tp not in (1, 2, 4, 8):
+        raise SimulationError("UNSUPPORTED_MECHANISM", "supported TP degrees are 1, 2, 4, and 8")
     for name in ("num_attention_heads", "hidden_size", "intermediate_size", "vocab_size"):
         if getattr(model, name) % tp:
             _invalid(f"strategy.model.{name}", "must be divisible by TP")
@@ -177,6 +177,17 @@ def validate_experiment(experiment: Experiment) -> None:
     # Compute/bandwidth differences are conservatively modeled by slowest rank.
     _positive(infra.link_bandwidth_gbps, "infra.link_bandwidth_gbps")
     _positive(infra.link_latency_us, "infra.link_latency_us", zero=True)
+    seen_communication = set()
+    for cost in infra.communication_costs:
+        if (cost.primitive not in ("p2p", "allreduce", "allgather")
+                or cost.world_size not in (2, 4, 8) or (cost.primitive == "p2p" and cost.world_size != 2)):
+            _invalid("infra.communication_costs", "unsupported primitive or world size")
+        key = cost.primitive, cost.world_size
+        if key in seen_communication:
+            _invalid("infra.communication_costs", "duplicate primitive/world-size pair")
+        seen_communication.add(key)
+        _positive(cost.latency_us, "infra.communication_costs.latency_us", zero=True)
+        _positive(cost.bandwidth_gbps, "infra.communication_costs.bandwidth_gbps")
     if not infra.topology.strip():
         _invalid("infra.topology", "must not be empty")
     for f in fields(memory):
@@ -369,6 +380,63 @@ def _read(path: Path):
         raise SimulationError("INVALID_CONFIG", f"{path}: {exc}") from exc
 
 
+def _expand_hardware_reference(mapping: dict, root: Path) -> None:
+    """Resolve one explicit analytical hardware bundle into existing sections."""
+    reference = mapping.pop("hardware")
+    selected = None
+    if isinstance(reference, dict):
+        if set(reference) - {"path", "device_ids"} or "path" not in reference:
+            _invalid("hardware", "expected path and optional device_ids")
+        selected = reference.get("device_ids")
+        if "device_ids" in reference and (not isinstance(selected, list) or not selected
+                or any(not isinstance(value, str) or not value for value in selected)
+                or len(set(selected)) != len(selected)):
+            _invalid("hardware.device_ids", "expected distinct nonempty device IDs in placement order")
+        reference = reference["path"]
+    if not isinstance(reference, str) or not reference.strip():
+        _invalid("hardware", "expected a hardware parameter file path")
+    bundle = _read(root / reference)
+    required = {"schema_version", "kind", "hardware_id", "infra", "calibration"}
+    if not isinstance(bundle, dict) or not required <= bundle.keys() or set(bundle) - required - {"metadata"}:
+        _invalid("hardware", "expected a hardware parameter bundle with infra and calibration")
+    if type(bundle["schema_version"]) is not int or bundle["schema_version"] != 1:
+        _invalid("hardware.schema_version", "only version 1 is supported")
+    if bundle["kind"] != "analytical_hardware_parameters":
+        _invalid("hardware.kind", "expected analytical_hardware_parameters")
+    if not isinstance(bundle["hardware_id"], str) or not bundle["hardware_id"].strip():
+        _invalid("hardware.hardware_id", "expected nonempty identity")
+    if "metadata" in bundle and not isinstance(bundle["metadata"], dict):
+        _invalid("hardware.metadata", "expected an object")
+    infra, calibration = bundle["infra"], bundle["calibration"]
+    if not isinstance(infra, dict) or not isinstance(infra.get("devices"), list) or not infra["devices"]:
+        _invalid("hardware.infra", "requires explicit devices")
+    allowed = {"backend", "profile_version", "compute_efficiency", "bandwidth_efficiency",
+               "launch_overhead_us", "framework_overhead_us"}
+    if (not isinstance(calibration, dict) or set(calibration) - allowed
+            or calibration.get("backend") != "analytical"):
+        _invalid("hardware.calibration", "only analytical backend and scalar hardware parameters are allowed")
+    parsed_infra = _value(infra, InfraSpec, "hardware.infra", parse=True)
+    parsed_calibration = _value(calibration, CalibrationSpec, "hardware.calibration", parse=True)
+    validate_experiment(Experiment(infra=parsed_infra, calibration=parsed_calibration,
+                                   strategy=StrategySpec(replicas=len(parsed_infra.devices))))
+    devices = {device["id"]: device for device in infra["devices"] if isinstance(device.get("id"), str)}
+    if len(devices) != len(infra["devices"]) or any(not key for key in devices):
+        _invalid("hardware.infra.devices", "requires explicit unique nonempty IDs")
+    for section in ("infra", "calibration"):
+        override = mapping.get(section, {})
+        if not isinstance(override, dict):
+            _invalid(section, "expected an object after resolving section references")
+        if section == "infra" and "devices" in override:
+            _invalid("infra.devices", "use hardware.device_ids to select devices from the hardware file")
+        mapping[section] = {**bundle[section], **override}
+    if mapping["calibration"].get("backend") != "analytical":
+        _invalid("calibration.backend", "hardware parameters require the analytical backend")
+    if selected is not None:
+        if any(device_id not in devices for device_id in selected):
+            _invalid("hardware.device_ids", "selected device is absent from the hardware file")
+        mapping["infra"]["devices"] = [devices[device_id] for device_id in selected]
+
+
 def load_experiment(path: str | Path) -> Experiment:
     """Load a config; section references resolve relative to its own directory."""
     source = Path(path)
@@ -389,6 +457,8 @@ def load_experiment(path: str | Path) -> Experiment:
                 calibration_root = referenced_path.parent
             elif section == "execution":
                 execution_root = referenced_path.parent
+    if "hardware" in mapping:
+        _expand_hardware_reference(mapping, source.parent)
     if isinstance(mapping.get("strategy"), dict):
         strategy = dict(mapping["strategy"])
         if isinstance(strategy.get("model"), str):

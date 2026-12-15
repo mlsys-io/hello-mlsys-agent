@@ -33,6 +33,11 @@ def demote(markdown, title, tr=english):
     return "\n".join(lines).strip()
 
 
+def _body(markdown):
+    """The prose of a record, without its headings."""
+    return "\n".join(line for line in markdown.splitlines() if line.strip() and not line.lstrip().startswith("#")).strip()
+
+
 def text(folder, name):
     path = folder / name
     return path.read_text(encoding="utf-8").strip() if path.exists() else ""
@@ -60,10 +65,22 @@ def report_data(lab):
         approval = load(folder / "approval.json") if workflow.get("approval_hash") else None
         confirmed = load(folder / "decision.confirmed.json") if workflow.get("decision_hash") else None
         analysis = load(folder / "analysis.confirmed.json")["text"] if workflow.get("analysis_hash") else text(folder, "analysis.md")
+        hypothesis = text(folder, "hypothesis.md")
+        decision = confirmed["text"] if confirmed else text(folder, "decision.md")
+        if workflow.get("exploratory"):
+            # Workbench rounds keep their words on the workflow record and in notes, not in the guided files.
+            if not _body(hypothesis):
+                hypothesis = "\n\n".join(part for part in (
+                    workflow.get("title") and f"**{workflow['title']}**", workflow.get("question"), workflow.get("expectation")) if part)
+            mine = {run["id"] for run in lab.store.all("run") if run.get("workflow") == workflow["id"]}
+            related = [n for n in lab.store.all("note") if n.get("author") == "student"
+                       and any(ref == workflow["id"] or ref.startswith(workflow["id"] + "/") or ref in mine for ref in n.get("refs", []))]
+            if not analysis and related:
+                analysis = "\n\n".join(n["text"].strip() for n in related)
         iterations.append({"workflow": workflow["id"], "iteration": workflow["iteration"], "status": workflow["status"],
-            "hypothesis": text(folder, "hypothesis.md"), "plan": frozen["plan"] if frozen else None,
+            "hypothesis": hypothesis, "plan": frozen["plan"] if frozen else None,
             "review": (approval or {}).get("review") or text(folder, "review.md"),
-            "analysis": analysis, "decision": confirmed["text"] if confirmed else text(folder, "decision.md"),
+            "analysis": analysis, "decision": decision,
             "selected_candidate": workflow.get("selected_candidate"), "errors": workflow["errors"]})
     for measurement in lab.store.all("measurement"):
         folder = lab.mfolder(measurement)

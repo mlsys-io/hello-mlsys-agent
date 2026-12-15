@@ -45,3 +45,7 @@ The fixed-trace objective stays available. Each workload and seed has its own de
 ## Find the load boundary
 
 Run mlab.service design on protocol-v1.20 with baseline concurrency limits 8, 12, 16 and 32. Keep the 1x verdict and goodput, then compare capacity_x and capacity_tok_s across passing designs. Record capacity_limit and capacity_runs. The search interleaves copies of the burst and divides offered output by 60 seconds. A passing search cap gives a lower bound. Predict how short and long prompt holdouts will change the boundary, replay both and revise the recommendation. These are workload-specific simulated limits. For hardware validation freeze the predictions and compare identical tested loads.
+
+## When goodput cannot rank designs
+
+Goodput divides the tokens of requests that met the SLA by the trace's fixed window. When every request completes inside the SLA, it equals the trace's total output over that window for every design (22.4 tok/s on the development trace), however fast the design is. It only separates designs that fail requests. Compare latency headroom (TTFT p99, TPOT p99) and, with the capacity search, `capacity_x`: how many times the load a design carries before it breaks the SLA.

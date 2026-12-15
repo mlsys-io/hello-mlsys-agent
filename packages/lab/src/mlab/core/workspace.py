@@ -1209,6 +1209,16 @@ class Lab:
                 if all(self.result(r["id"])[0]["evidence_level"] == "simulated" for r in group):
                     return "simulation_validated", "Development, repeat and holdout runs on the real simulator all meet the constraints."
                 return "mock_only", "Development, repeat and holdout runs in the simulator all meet the constraints; the LLM simulator and the fixture report placeholder numbers."
+        def covered(group):
+            ok = [r for r in group if r["status"] == "succeeded"]
+            held = {r["holdout"] for r in ok if r["split"] == "holdout"}
+            return {"development", "repeat", "holdout"} <= {r["split"] for r in ok} and set(self.task["holdouts"]) <= held
+        for role in ("hardware", "simulator"):
+            for group in groups(role):
+                if covered(group) and all(r.get("verdict") == "not_evaluated" for r in group if r["status"] == "succeeded"):
+                    return "unresolved", ("Development, repeat and holdout runs are complete, but this exercise has no quality evidence "
+                                          "(its quality table is empty), so quality is not evaluated and the conclusion cannot be "
+                                          "raised above unresolved. The coverage itself is not the problem.")
         return "unresolved", "The selected configuration has not completed development, repeat and holdout validation."
 
     def selection_of(self, reference):

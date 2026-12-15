@@ -205,8 +205,12 @@ def create_app(root, agent="fake", provider=None, opening=True, auto_continue=Fa
         bus.publish("course.changed", name, created=name)
         return {"ok": True, "session": name, "task": session["task"], "number": session["number"]}
 
-    async def use_exploration(runtime):
+    async def use_exploration(runtime, caller="unknown"):
         if not runtime.exploration:
+            # Audit (#27): the only writer of the guided -> workbench flip; name who asked and when.
+            import logging, time
+            logging.getLogger("mlab.web").warning("use_exploration: session=%s caller=%s at=%s", runtime.key, caller,
+                                                  time.strftime("%Y-%m-%dT%H:%M:%S%z"))
             require(not runtime.busy(), "E_AGENT_BUSY", "Finish or stop the earlier discussion before opening this one")
             runtime.exploration = True
             await runtime.restart()
@@ -215,7 +219,7 @@ def create_app(root, agent="fake", provider=None, opening=True, auto_continue=Fa
 
     async def open_session(request):
         runtime = runtime_of(request)
-        await use_exploration(runtime)
+        await use_exploration(runtime, "open_session")
         return {"ok": True, "session": runtime.key, "agent": runtime.snapshot()}
 
     async def session_workbench(request):
@@ -232,7 +236,7 @@ def create_app(root, agent="fake", provider=None, opening=True, auto_continue=Fa
         if name not in runtimes:
             add_runtime(next(item for item in course.sessions() if item["id"] == name))
         runtime = runtimes[name]
-        await use_exploration(runtime)
+        await use_exploration(runtime, "open_task")
         return {"ok": True, "session": name}
 
     async def workbench(request):
@@ -259,7 +263,7 @@ def create_app(root, agent="fake", provider=None, opening=True, auto_continue=Fa
         body = await body_of(request)
         text, mode, requested_refs = message_input(body)
         refs, context = await asyncio.to_thread(exploration.conversation_context, runtime.root, text, requested_refs)
-        await use_exploration(runtime)
+        await use_exploration(runtime, "workbench_chat")
         outcome = await runtime.say(text, refs, interrupt=mode == "interrupt_then_send", context=context)
         return {"ok": True, "status": outcome, "refs": refs, "agent": runtime.snapshot()}
 

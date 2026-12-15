@@ -27,3 +27,7 @@ Treat one 16 GB GPU as a scaled-up edge device. Choose a model, weight precision
 - The runtime uses VRAM that the simulator does not count, so a configuration close to the limit may not fit on hardware.
 - INT4 dequantization overhead makes decode slower than expected.
 - The holdout uses another prompt set with a different length distribution, so the tightest constraint may change.
+
+## Choose one measurement
+
+With protocol-v1.20, compare baseline GPU memory utilization 0.80 and 0.90 on the same six sequential requests. Report reserved memory separately from live KV, median TTFT, decode speed, energy source and quality evidence. Pick a point near a constraint and state which measured result would change your choice. Match device, runtime, trace and timing boundaries before attributing a discrepancy. Missing energy is unknown and unevaluated quality leaves deployment undecided.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The agent API response carries an optional `energy` list: one entry per deployment with the roofline power
+  model's `status` (`PEAK_RATE` / `CALIBRATED` / `UNAVAILABLE` + `reason`), `net_j`, `gross_j`, `j_per_request`,
+  `j_per_output_token`, `request_count` and `idle_power_declared`. Reported only for a run that succeeded; each
+  replica is charged the requests it served. The contract validates it when present, so older responses stay valid.
 - Add a Web hardware preset for the measured Ryzen AI MAX+ 395 (gfx1151, 20 CU,
   117.19 GiB iGPU-visible GTT, 210 GB/s D2D, 24 TFLOPS sustained FP16). The
   course-nominal RX9070XT/teaching presets remain unchanged.

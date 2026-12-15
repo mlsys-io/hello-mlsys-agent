@@ -70,7 +70,7 @@ class MeasurementRecord(BaseModel):
     # release to the last one's finish), where it came from, and the idle draw sampled just before. Absent when not
     # measured (`energy_source` "unavailable"), never 0. `energy_j_per_req_net` subtracts the idle draw, so it may
     # be negative within noise.
-    energy_source: Literal["nvml_counter", "nvml_power", "nvidia_smi", "unavailable"] | None = None
+    energy_source: Literal["nvml_counter", "nvml_power", "nvidia_smi", "amdsmi_power", "rocm_hwmon", "unavailable"] | None = None
     energy_j: float | None = Field(default=None, ge=0)
     energy_window_s: float | None = Field(default=None, gt=0)
     energy_j_per_req: float | None = Field(default=None, ge=0)

@@ -851,3 +851,90 @@ def test_unified_memory_gpu_caps_the_server_share(monkeypatch):
     over = copy.deepcopy(design); over["strategy"]["serving"]["gpu_memory_utilization"] = 0.55
     with pytest.raises(h.Unsupported, match="at most 0.5"):
         h.plan(over)
+
+
+# --- AMD (ROCm): amdsmi counters and identity, and the energy source it gives -----------------------------------------
+
+class FakeAmdSmi:
+    """The amdsmi calls the harness makes, on a Radeon 8060S APU: VRAM is a small carve-out, GTT is the 96 GiB pool."""
+
+    class AmdSmiMemoryType:
+        VRAM, VIS_VRAM, GTT = "VRAM", "VIS_VRAM", "GTT"
+
+    def __init__(self, gtt_used=1024 ** 3, vram_used=190 * 1024 ** 2, gtt_total=96 * 1024 ** 3,
+                 vram_total=512 * 1024 ** 2, watts=42.0):
+        self.used = {"GTT": gtt_used, "VRAM": vram_used}
+        self.total = {"GTT": gtt_total, "VRAM": vram_total}
+        self.watts = watts
+        self.calls = []
+
+    def amdsmi_init(self):
+        self.calls.append("init")
+
+    def amdsmi_get_processor_handles(self):
+        return ["handle-0"]
+
+    def amdsmi_get_gpu_asic_info(self, handle):
+        return {"market_name": "AMD Radeon 8060S Graphics", "target_graphics_version": "gfx1151"}
+
+    def amdsmi_get_gpu_device_uuid(self, handle):
+        return "00001586-0000-1000-8000-000000000000"
+
+    def amdsmi_get_gpu_memory_total(self, handle, kind):
+        return self.total[kind]
+
+    def amdsmi_get_gpu_memory_usage(self, handle, kind):
+        return self.used[kind]
+
+    def amdsmi_get_power_info(self, handle):
+        return {"socket_power": self.watts, "average_socket_power": self.watts}
+
+
+@pytest.fixture
+def amd(monkeypatch, tmp_path):
+    fake = FakeAmdSmi()
+    monkeypatch.setattr(harness, "amdsmi_module", lambda: fake)
+    harness.amd_handles.cache_clear()
+    monkeypatch.setattr(harness, "smi", lambda *fields: [])
+    yield fake
+    harness.amd_handles.cache_clear()
+
+
+def test_amd_identity_memory_and_power_come_from_amdsmi(amd, monkeypatch):
+    monkeypatch.setattr("builtins.open", lambda *a, **k: (_ for _ in ()).throw(OSError("no sysfs")))
+    assert harness.gpu_identity() == ("AMD Radeon 8060S Graphics", "00001586-0000-1000-8000-000000000000", "unknown")
+    # a unified-memory APU reads the GTT pool, where its working set lives, not the 512 MiB VRAM carve-out
+    assert harness.gpu_memory_used_mib() == pytest.approx(1024.0)
+    source, read = harness.energy_reader("00001586-0000-1000-8000-000000000000")
+    assert source == "amdsmi_power" and read() == pytest.approx(42.0)
+    assert amd.calls == ["init"]  # handles initialised once per process, not per 0.5 s sample
+
+
+def test_a_discrete_amd_card_reads_vram(amd):
+    amd.total = {"GTT": 8 * 1024 ** 3, "VRAM": 24 * 1024 ** 3}
+    amd.used = {"GTT": 1 * 1024 ** 3, "VRAM": 3 * 1024 ** 3}
+    assert harness.gpu_memory_used_mib() == pytest.approx(3 * 1024.0)
+
+
+def test_amd_energy_is_reported_with_its_own_source(monkeypatch):
+    fields = harness.energy_fields("amdsmi_power", 420.0, 10.0, 2, idle_w=15.0)
+    assert fields == {"energy_source": "amdsmi_power", "energy_j": 420.0, "energy_window_s": 10.0,
+                      "energy_j_per_req": 210.0, "power_w_avg": 42.0, "power_w_idle": 15.0,
+                      "energy_j_per_req_net": 135.0}
+    assert harness.energy_fields("rocm_hwmon", 100.0, 10.0, 1)["energy_source"] == "rocm_hwmon"
+    from mlab import service_gpu
+    assert "amdsmi_power" in service_gpu.MEASURED_ENERGY and "rocm_hwmon" in service_gpu.MEASURED_ENERGY
+
+
+def test_an_amd_batch_records_the_card_and_its_energy(amd, monkeypatch, tmp_path):
+    fake = FakeGPU(monkeypatch, tmp_path, nvml=None)
+    monkeypatch.setattr(harness, "smi", lambda *fields: [])
+    monkeypatch.setattr(harness, "gpu_identity", lambda: ("AMD Radeon 8060S Graphics", "00001586-0000-1000-8000-000000000000", "7.0.0-44-generic"))
+    monkeypatch.setattr(harness, "gpu_memory_used_mib", lambda: 1024.0)
+    out = harness.measure_many([{"id": "a", "spec": spec()}], rows("r001"))
+    rec = by_id(out)["a"]["record"]
+    assert rec["identity"]["devices"] == ["AMD Radeon 8060S Graphics"]
+    assert rec["identity"]["gpu_uuid"] == "00001586-0000-1000-8000-000000000000"
+    assert rec["energy_source"] == out["summary"]["energy_source"] == "amdsmi_power"
+    assert rec["vram_peak_gib"] == round(fake.peaks.get("r001", (9000.0, 0.25))[0] / 1024, 3)
+    MeasurementRecord.model_validate(rec)

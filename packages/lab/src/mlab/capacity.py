@@ -142,7 +142,7 @@ def _x_words(x):
     return f"{x:.3g}x"
 
 
-def search(run, rows, base_row, duration_s, max_x=MAX_X):
+def search(run, rows, base_row, duration_s, max_x=MAX_X, *, details=False):
     """The highest load multiple meeting the task's constraints.
 
     ``run(count)`` evaluates the trace tiled to ``count`` requests and returns an ``mlab.jobs`` result row;
@@ -153,7 +153,7 @@ def search(run, rows, base_row, duration_s, max_x=MAX_X):
     runs = 1
     if not passes[n]:
         limit = f"fails at 1x: {_why(base_row, duration_s)}"
-        return {"capacity_x": 0, "capacity_tok_s": 0, "capacity_req_s": 0, "capacity_limit": limit, "capacity_runs": runs}
+        return {**({"capacity_capped": False} if details else {}), "capacity_x": 0, "capacity_tok_s": 0, "capacity_req_s": 0, "capacity_limit": limit, "capacity_runs": runs}
     most = max(n, math.floor(max_x * n + 1e-9))
 
     def judge(count):
@@ -184,5 +184,19 @@ def search(run, rows, base_row, duration_s, max_x=MAX_X):
     served = metrics.get("goodput_tok_s")
     if served is None:
         served = metrics.get("throughput_tok_s", 0)
-    return {"capacity_x": round(offered_x(rows, low), 3), "capacity_tok_s": served,
+    return {**({"capacity_capped": high is None} if details else {}), "capacity_x": round(offered_x(rows, low), 3), "capacity_tok_s": served,
             "capacity_req_s": round(low / duration_s, 4), "capacity_limit": limit, "capacity_runs": runs}
+
+
+def rank(rows):
+    """Competition rank by demonstrated passing load within one trace and seed."""
+    groups = {}
+    for row in rows:
+        row["capacity_rank"] = None
+        if row.get("meets_constraints") and row.get("capacity_x", 0) > 0:
+            groups.setdefault((row["workload"], row["seed"]), []).append(row)
+    for group in groups.values():
+        loads = sorted({row["capacity_x"] for row in group}, reverse=True)
+        ranks = {load: 1 + sum(row["capacity_x"] > load for row in group) for load in loads}
+        for row in group:
+            row["capacity_rank"] = ranks[row["capacity_x"]]

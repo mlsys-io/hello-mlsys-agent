@@ -157,7 +157,7 @@ def test_evaluate_refuses_bad_requests(payload, code):
 
 # --- exercise profiles: one per target GPU -------------------------------------------------------------------
 
-V120, V121 = "protocol-v1.20", "protocol-v1.21"
+V120, V121, V122 = "protocol-v1.20", "protocol-v1.21", "protocol-v1.22"
 
 
 def evaluate_baseline(task, profile=None):
@@ -192,6 +192,32 @@ def test_rtx5080_profile_covers_every_task(task, infra):
     template, result = evaluate_baseline(task, V121)
     assert {t["infra"] for t in template["templates"]} == {infra}
     assert result["status"] == "succeeded"
+
+
+def test_ryzen_395_profile_uses_its_measured_rates():
+    template, result = evaluate_baseline("9.2", V122)
+    assert template["profile"]["id"] == V122 and "Ryzen AI MAX+ 395" in template["profile"]["notice"]
+    assert {t["infra"] for t in template["templates"]} == {"ryzen-ai-max-395_x1"}
+    rtx = evaluate_baseline("9.2", V121)[1]["metrics"]
+    # 210 GB/s vs 960: decode is bandwidth-bound and slower. 24 vs 112.6 TFLOPS: prefill is compute-bound and slower.
+    assert result["metrics"]["decode_tok_s"] < rtx["decode_tok_s"] * 0.5
+    assert result["metrics"]["ttft_ms.p99"] > rtx["ttft_ms.p99"] * 3
+    assert "energy_j_per_tok" not in result["metrics"]  # board power was not measured, so none is reported
+
+
+@pytest.mark.parametrize("task, infra", [("9.1", "ryzen-ai-max-395_x1"), ("9.3", "ryzen-ai-max-395_x4")])
+def test_ryzen_395_profile_covers_every_task(task, infra):
+    template, result = evaluate_baseline(task, V122)
+    assert {t["infra"] for t in template["templates"]} == {infra}
+    assert result["status"] == "succeeded"
+
+
+def test_ryzen_395_reference_says_when_no_design_meets_the_limits():
+    shipped = json.loads((ROOT / f"src/mlab/teacher/reference/9.2-{V122}.json").read_text())
+    # On a 24 TFLOPS device no design in the grid keeps TTFT p99 under the exercise's 2000 ms on the long-prompt trace.
+    assert shipped["profile"] == V122 and shipped["feasible"] == 0 and shipped["best"] is None
+    ninth = json.loads((ROOT / f"src/mlab/teacher/reference/9.3-{V122}.json").read_text())
+    assert ninth["best"]["feasible"] is True
 
 
 def test_unknown_profile_is_refused_before_any_work():

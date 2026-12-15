@@ -1,0 +1,16 @@
+{
+  "schema": "mlab.v1",
+  "task": "9.2",
+  "profile": "protocol-v1.22",
+  "simulator_version": "1.24.0",
+  "objective": {
+    "direction": "max",
+    "metric": "goodput_tok_s"
+  },
+  "generated_at": "2026-12-15T13:44:14.672412+00:00",
+  "grid_size": 120,
+  "feasible": 0,
+  "best": null,
+  "top": [],
+  "note": "Best of a coarse grid on the development workload with seed 42; a student may beat it off-grid, so scores cap at 1.0 of this value."
+}

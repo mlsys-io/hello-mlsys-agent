@@ -21,6 +21,14 @@ PROFILES = {
                                   "differ from the original course baselines. Simulation is uncalibrated: it predicts "
                                   "and ranks designs; the same card is available as a real GPU sandbox to measure the "
                                   "ones that matter.")},
+    "protocol-v1.22": {"hardware": "ryzen-ai-max-395", "label": "Ryzen395", "catalog_version": "mlsys-agent-catalog-v3",
+                       "notice": ("Integration exercise: Qwen3 BF16 models on an AMD Ryzen AI MAX+ 395 (Radeon 8060S, gfx1151) "
+                                  "with 117 GiB of unified LPDDR5X shared with the CPU, 210 GB/s and 24 TFLOPS sustained FP16 "
+                                  "(measured 2026-12-02 with HIP microbenchmarks, not vendor nominals). Board power was not "
+                                  "measured, so the simulator reports no energy for this profile. These configurations differ "
+                                  "from the original course baselines. Simulation is uncalibrated: it predicts and ranks "
+                                  "designs; the same machine is available as a real GPU sandbox (site amd) to measure the "
+                                  "ones that matter.")},
 }
 
 

@@ -76,7 +76,7 @@ python -m mlab.jobs simulate < payload.json                                   # 
 docker run --rm -i --user mlab --network none ghcr.io/mlsys-io/hello-mlsys-agent:<tag> simulate < payload.json
 ```
 
-`profile` (optional on `templates`, `evaluate`, `sweep`) picks the target GPU: `protocol-v1.20` RX 9070 XT (default), `protocol-v1.21` RTX 5080.
+`profile` (optional on `templates`, `evaluate`, `sweep`) picks the target GPU: `protocol-v1.20` RX 9070 XT (default), `protocol-v1.21` RTX 5080, `protocol-v1.22` Ryzen AI MAX+ 395 (Radeon 8060S, 117 GiB unified, 210 GB/s and 24 TFLOPS sustained FP16, measured not nominal; no energy figure).
 
 Tags `vX.Y.Z` publish the image to GHCR (`.github/workflows/image.yml`); deployments pin its digest. A job
 runner can also import `mlab.jobs.run(name, payload_text)` inside the image. Teacher prompts

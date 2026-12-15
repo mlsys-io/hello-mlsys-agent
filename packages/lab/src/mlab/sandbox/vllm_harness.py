@@ -24,18 +24,29 @@ time stays bounded. The record of a trace carries `trace_sha256` (and `resample_
 ENERGY. Each replay also reports the GPU energy it used (`energy_fields`), from the best source the container has:
 NVML's total-energy counter (`nvmlDeviceGetTotalEnergyConsumption`, mJ, Volta and newer) read every POWER_PERIOD_S,
 else NVML's power reading (`nvmlDeviceGetPowerUsage`, mW) sampled every POWER_PERIOD_S and integrated, else
-`nvidia-smi --query-gpu=power.draw` sampled the same way, else nothing (`energy_source: "unavailable"` and no numbers:
-a missing energy is absent, never 0). The NVML bindings are nvidia-ml-py's `pynvml` or the copy vLLM vendors
-(`vllm.third_party.pynvml`); the image needs nothing extra. Before each replay the server, loaded and with nothing
-running, is sampled for IDLE_S seconds (`power_w_idle`). The replay window runs from the first request's release to
-the moment the last request finished, so `energy_j_per_req` is the whole card's energy over that window divided by
-the requests replayed, idle draw included; `energy_j_per_req_net` subtracts the idle draw over the same window.
+`nvidia-smi --query-gpu=power.draw` sampled the same way, else on AMD `amdsmi`'s socket power
+(`amdsmi_get_power_info`, `amdsmi_power`) sampled the same way, else the amdgpu hwmon power (whole SoC on an APU)
+sampled the same way, else nothing (`energy_source: "unavailable"` and no numbers: a missing energy is absent, never
+0). The NVML bindings are nvidia-ml-py's `pynvml` or the copy vLLM vendors (`vllm.third_party.pynvml`); the ROCm
+images ship `amdsmi` already, so nothing extra is installed for it. Before each replay the server, loaded and with
+nothing running, is sampled for IDLE_S seconds (`power_w_idle`). The replay window runs from the first request's
+release to the moment the last request finished, so `energy_j_per_req` is the whole card's energy over that window
+divided by the requests replayed, idle draw included; `energy_j_per_req_net` subtracts the idle draw over the same
+window.
+
+AMD (ROCm). The counters come from `amdsmi` when it is installed, else the amdgpu sysfs files: the card's name, UUID
+and driver (`amdsmi_get_gpu_asic_info`, `amdsmi_get_gpu_device_uuid`, `/sys/module/amdgpu/version`); memory in use
+from `amdsmi_get_gpu_memory_usage` of the GTT pool on a unified-memory APU (the Radeon 8060S, where the working set
+lives in GTT) or of VRAM on a discrete card, else the matching `mem_info_*_used` sysfs file. An AMD card that
+answers neither costs no GPU time: `measure_many` marks its designs failed with the reason.
 
 HONESTY RULE. A design is measured as designed or not at all. vLLM cannot reproduce some settings the exercises allow
 (non-continuous batching beyond one request, a KV fraction, speculative decoding, multi-GPU placement); those raise
 `Unsupported` naming the setting, so a student is never shown a measurement of something other than their choice.
 """
 import asyncio
+import functools
+import glob
 import hashlib
 import itertools
 import json
@@ -68,8 +79,9 @@ MAX_RESAMPLES = 2  # distinct resampled workloads per GPU session: each one is a
 SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 POWER_PERIOD_S = 0.1  # energy counter / power sampling period during a GPU session
 IDLE_S = 5.0  # idle baseline before each replay: the server loaded, nothing running
-ENERGY_SOURCES = ("nvml_counter", "nvml_power", "nvidia_smi", "unavailable")  # best first
+ENERGY_SOURCES = ("nvml_counter", "nvml_power", "nvidia_smi", "amdsmi_power", "rocm_hwmon", "unavailable")  # best first
 NVML_MODULES = ("pynvml", "vllm.third_party.pynvml")  # nvidia-ml-py, else the copy vLLM vendors
+AMD_SYSFS_DRM = "/sys/class/drm"  # the amdgpu sysfs root (power and memory files), also read at an AMD card
 
 
 class Unsupported(Exception):
@@ -126,9 +138,169 @@ def plan(spec):
 
 
 def smi(*fields):
-    out = subprocess.run(["nvidia-smi", "--query-gpu=" + ",".join(fields), "--format=csv,noheader,nounits"],
-                         capture_output=True, text=True, timeout=30).stdout.strip().splitlines()
+    """nvidia-smi --query-gpu=<fields> for the first card, or [] when there is no nvidia-smi (an AMD host) or it has
+    no GPU to name."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=" + ",".join(fields), "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=30).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return []
     return [part.strip() for part in out[0].split(",")] if out else []
+
+
+# --- AMD (ROCm) readers -------------------------------------------------------------------------------------------
+
+def _import_amdsmi():
+    import importlib
+    try:
+        return importlib.import_module("amdsmi")
+    except Exception:  # noqa: BLE001 - ImportError, or a broken install: no amdsmi
+        return None
+
+
+@functools.cache
+def amdsmi_module():
+    """The amdsmi Python bindings a ROCm image ships (imported but not initialised), or None. The ROCm wheels put
+    amdsmi under <site-packages>/_rocm_sdk_core/share/amd_smi and name that directory in PYTHONPATH; find it anyway
+    when PYTHONPATH was replaced."""
+    found = _import_amdsmi()
+    if found is not None:
+        return found
+    for base in list(sys.path):
+        for folder in sorted(glob.glob(os.path.join(base, "_rocm_sdk*", "share", "amd_smi"))):
+            if folder not in sys.path and os.path.isdir(os.path.join(folder, "amdsmi")):
+                sys.path.append(folder)
+                found = _import_amdsmi()
+                if found is not None:
+                    return found
+    return None
+
+
+class _Handles:
+    """amdsmi's GPU processor handles, initialised once per process: the memory sampler reads every 0.5 s."""
+
+    def __init__(self):
+        self.amdsmi = amdsmi_module()
+        self.handles = None
+        if self.amdsmi is not None:
+            try:
+                self.amdsmi.amdsmi_init()
+                self.handles = list(self.amdsmi.amdsmi_get_processor_handles()) or None
+            except Exception:  # noqa: BLE001 - no driver, no device: no amdsmi
+                self.handles = None
+
+    def first(self):
+        return self.handles[0] if self.handles else None
+
+
+@functools.cache
+def amd_handles():
+    """The process's amdsmi handle reader: `first()` is the first GPU's handle after amdsmi_init, or None (no
+    driver, no device), `amdsmi` the module."""
+    return _Handles()
+
+
+
+def amd_gpu():
+    """(name, uuid, driver) of the first AMD GPU, or [] when there is none. The driver is the kernel's amdgpu
+    version (`/sys/module/amdgpu/version`), or `rocm-<hip>` from torch when that file cannot be read."""
+    reading = amd_handles()
+    handle = reading.first()
+    if handle is None:
+        return []
+    amdsmi = reading.amdsmi
+    try:
+        info = amdsmi.amdsmi_get_gpu_asic_info(handle)
+        name = str(info.get("market_name") or "unknown")
+        uuid = str(amdsmi.amdsmi_get_gpu_device_uuid(handle) or "unknown")
+    except Exception:  # noqa: BLE001 - an API without these calls: unknown identity, still a GPU
+        name, uuid = "unknown", "unknown"
+    try:
+        with open("/sys/module/amdgpu/version") as version_file:
+            driver = version_file.read().strip()
+    except OSError:
+        try:
+            import torch
+            driver = "rocm-" + (torch.version.hip or "unknown")
+        except Exception:  # noqa: BLE001
+            driver = "unknown"
+    return [name, uuid, driver]
+
+
+def amd_is_unified(amdsmi=None, handle=None):
+    """True when the AMD GPU is an integrated APU sharing the box's memory with the host (gfx1151 / Radeon 8060S):
+    its GTT pool is larger than its VRAM carve-out. amdsmi's totals when a handle is given, else the sysfs files."""
+    if amdsmi is not None and handle is not None:
+        try:
+            vram = int(amdsmi.amdsmi_get_gpu_memory_total(handle, amdsmi.AmdSmiMemoryType.VRAM))
+            gtt = int(amdsmi.amdsmi_get_gpu_memory_total(handle, amdsmi.AmdSmiMemoryType.GTT))
+            return gtt > vram
+        except Exception:  # noqa: BLE001 - fall back to sysfs
+            pass
+    for card in sorted(glob.glob(AMD_SYSFS_DRM + "/card*")):
+        try:
+            with open(os.path.join(card, "device", "mem_info_vram_total")) as a, \
+                    open(os.path.join(card, "device", "mem_info_gtt_total")) as b:
+                return int(b.read().strip()) > int(a.read().strip())
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def amd_memory_used_mib():
+    """GPU memory in use (MiB) on an AMD card: amdsmi's GTT pool on a unified-memory APU (where the working set
+    lives) or VRAM on a discrete card, else the matching amdgpu sysfs file. None when nothing answers."""
+    reading = amd_handles()
+    handle = reading.first()
+    if handle is not None:
+        amdsmi = reading.amdsmi
+        try:
+            kind = "GTT" if amd_is_unified(amdsmi, handle) else "VRAM"
+            used = amdsmi.amdsmi_get_gpu_memory_usage(handle, getattr(amdsmi.AmdSmiMemoryType, kind))
+            if used is not None and int(used) >= 0:
+                return int(used) / 1048576
+        except Exception:  # noqa: BLE001 - fall back to sysfs
+            pass
+    file = "mem_info_gtt_used" if amd_is_unified() else "mem_info_vram_used"
+    for card in sorted(glob.glob(AMD_SYSFS_DRM + "/card*")):
+        try:
+            with open(os.path.join(card, "device", file)) as handle:
+                return int(handle.read().strip()) / 1048576
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def amd_hwmon_power_w():
+    """The AMD card's hwmon power in watts (the whole SoC on an APU, CPU included), or None when no file answers."""
+    for hwmon in sorted(glob.glob(AMD_SYSFS_DRM + "/card*/device/hwmon/hwmon*")):
+        for name in ("power1_average", "power1_input"):
+            try:
+                with open(os.path.join(hwmon, name)) as handle:
+                    return int(handle.read().strip()) / 1_000_000  # uW -> W
+            except (OSError, ValueError):
+                continue
+    return None
+
+
+def gpu_memory_used_mib():
+    """GPU memory in use (MiB): the NVIDIA card via nvidia-smi, else the AMD card via amdsmi / sysfs."""
+    used = smi("memory.used")
+    if used:
+        return float(used[0])
+    amd = amd_memory_used_mib()
+    if amd is None:
+        raise OSError("no NVIDIA or AMD GPU memory reading")
+    return amd
+
+
+def gpu_identity():
+    """(name, uuid, driver) of the GPU nvidia-smi names, else the first AMD GPU, else ("unknown", "unknown",
+    "unknown"): the record's identity and the one `energy_reader` looks the card up by."""
+    smi_gpu = (smi("name", "uuid", "driver_version") + ["unknown"] * 3)[:3]
+    if smi_gpu[0] != "unknown":
+        return tuple(smi_gpu)
+    return tuple((amd_gpu() + ["unknown"] * 3)[:3])
 
 
 class MemorySampler(threading.Thread):
@@ -142,7 +314,7 @@ class MemorySampler(threading.Thread):
     def run(self):
         while not self.stop.is_set():
             try:
-                used = float(smi("memory.used")[0])
+                used = gpu_memory_used_mib()
                 with self.lock:
                     self.peak_mib = max(self.peak_mib, used)
             except (ValueError, IndexError, OSError, subprocess.SubprocessError):
@@ -215,6 +387,26 @@ def energy_reader(uuid=None, nvml=None):
             return None  # "[N/A]" on a card that does not report it
     if smi_power() is not None:
         return "nvidia_smi", smi_power
+
+    # AMD (ROCm): amdsmi's socket power, else the amdgpu hwmon file. Both read the first card only; the harness
+    # serves one card. Only when amdsmi sees an AMD GPU: a box with an NVIDIA card and an idle amdgpu iGPU (the dev
+    # boxes) would otherwise report the iGPU's draw as the card's.
+    reading = amd_handles()
+    handle = reading.first()
+    if handle is not None:
+        amdsmi = reading.amdsmi
+
+        def amdsmi_power():
+            try:
+                info = amdsmi.amdsmi_get_power_info(handle)
+                value = info.get("socket_power", info.get("average_socket_power"))
+                return float(value) if value not in (None, "N/A") else None
+            except Exception:  # noqa: BLE001 - an API without power: try the next source
+                return None
+        if amdsmi_power() is not None:
+            return "amdsmi_power", amdsmi_power
+        if amd_hwmon_power_w() is not None:
+            return "rocm_hwmon", amd_hwmon_power_w
     return "unavailable", None
 
 
@@ -535,7 +727,7 @@ def wait_gpu_released(baseline_mib, timeout_s=60):
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
         try:
-            if float(smi("memory.used")[0]) <= baseline_mib + 512:
+            if gpu_memory_used_mib() <= baseline_mib + 512:
                 return True
         except (ValueError, IndexError, OSError, subprocess.SubprocessError):
             return False
@@ -654,9 +846,9 @@ def measure_many(designs, requests=None, *, deadline_s=DEADLINE_S, label=None):
 
     if planned:
         versions = runtime_versions()
-        gpu = tuple((smi("name", "uuid", "driver_version") + ["unknown"] * 3)[:3])
+        gpu = gpu_identity()
         try:
-            baseline_mib = float(smi("memory.used")[0])
+            baseline_mib = gpu_memory_used_mib()
         except (ValueError, IndexError, OSError, subprocess.SubprocessError):
             baseline_mib = 0.0
         meter = EnergyMeter(gpu[1])

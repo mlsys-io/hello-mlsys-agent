@@ -54,7 +54,7 @@ GPU_DEFAULT_MAX_X = 8
 # The harness's energy fields (vllm_harness.energy_fields), passed through with the same names.
 ENERGY_KEYS = ("energy_j", "energy_window_s", "energy_j_per_req", "energy_j_per_req_net", "power_w_avg",
                "power_w_idle")
-MEASURED_ENERGY = ("nvml_counter", "nvml_power", "nvidia_smi")
+MEASURED_ENERGY = ("nvml_counter", "nvml_power", "nvidia_smi", "amdsmi_power", "rocm_hwmon")
 
 
 class NotMeasurable(ServiceError):

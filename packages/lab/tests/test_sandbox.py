@@ -938,3 +938,27 @@ def test_an_amd_batch_records_the_card_and_its_energy(amd, monkeypatch, tmp_path
     assert rec["energy_source"] == out["summary"]["energy_source"] == "amdsmi_power"
     assert rec["vram_peak_gib"] == round(fake.peaks.get("r001", (9000.0, 0.25))[0] / 1024, 3)
     MeasurementRecord.model_validate(rec)
+
+
+def test_log_why_carries_vllms_own_reason():
+    """A python task's container is gone when its record is read, so the startup failure names vLLM's own exception."""
+    class Server:
+        def __init__(self, text):
+            self.text = text
+
+        def log_text(self):
+            return self.text
+
+    crash = "\n".join([
+        "(EngineCore pid=315) INFO 12-16 01:24:06 [utils.py:306] Using LHBNC KV cache layout.",
+        "(EngineCore pid=315) ERROR 12-16 01:24:07 [core.py:1374] Traceback (most recent call last):",
+        "PermissionError: [Errno 13] Permission denied: '/nonexistent'",
+        "(EngineCore pid=315) Process EngineCore:",
+        "(APIServer pid=9) RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}",
+    ])
+    assert harness.log_why(Server(crash)) == "PermissionError: [Errno 13] Permission denied: '/nonexistent'"
+    assert harness.log_why(Server("RuntimeError: Failed to infer device type, set VLLM_LOGGING_LEVEL=DEBUG")) \
+        == "RuntimeError: Failed to infer device type, set VLLM_LOGGING_LEVEL=DEBUG"
+    assert harness.log_why(Server("")) == ""  # nothing to say
+    assert harness.log_why(Server("line one\nline two\nline three")) == "line two | line three"  # no exception: the end
+    assert harness.log_why(object()) == ""  # a server without a log (the tests' fakes)

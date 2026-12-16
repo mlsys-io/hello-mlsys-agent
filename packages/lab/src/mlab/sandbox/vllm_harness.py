@@ -550,6 +550,18 @@ async def replay(port, model, requests, t0, deadline):
     return list(rows)
 
 
+def log_why(server, width=300):
+    """vLLM's own words for why it stopped: the last exception lines of its log (else its last lines), or ''.
+    A python task's container is gone when the record is read, so the record has to carry it."""
+    try:
+        rows = [re.sub(r"^\(\w+ pid=\d+\) (?:[A-Z]+ [\d-]+ [\d:]+ \[[^\]]+\] )?", "", row.strip())
+                for row in server.log_text().splitlines() if row.strip()]
+    except (OSError, AttributeError):
+        return ""
+    errors = [row for row in rows if re.match(r"^\w*(?:Error|Exception)\b: ", row) and "See root cause above" not in row]
+    return " | ".join(dict.fromkeys((errors or rows)[-2:]))[-width:]
+
+
 def wait_ready(port, process, deadline):
     import urllib.request
     while time.monotonic() < deadline:
@@ -925,11 +937,12 @@ def serve(workloads, path, env, weights_from, download_s, need, fail, seen, tota
                 try:
                     wait_ready(server.port, server.process, limit)
                 except RuntimeError as error:
+                    why = log_why(server)  # before stop(): its log is the only account of why it did not start
                     server.stop()
                     server = None
                     if limit == end and time.monotonic() >= end:
                         raise OutOfTime() from None
-                    fail([entry for entries in pending for entry in entries], error)
+                    fail([entry for entries in pending for entry in entries], f"{error}: {why}" if why else error)
                     return
                 startup_s = time.monotonic() - clock
                 seen["startup"].append(startup_s)

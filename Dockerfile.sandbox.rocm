@@ -25,6 +25,11 @@ assert h.cached_snapshot('Qwen/Qwen3-0.6B', h.REVISIONS['Qwen/Qwen3-0.6B']), 'ba
 assert h.cached_snapshot('Qwen/Qwen3-1.7B', h.REVISIONS['Qwen/Qwen3-1.7B']), 'baked 1.7B incomplete'; \
 smi = h.amdsmi_module(); assert smi is not None, 'no amdsmi for the AMD card and its power'; \
 print('rocm sandbox harness ok, vllm', vllm.__version__, '- weights baked: 0.6B, 1.7B - amdsmi via', smi.__file__)"
+# This image's python lives under /root/.local/share/uv (a root-only home). FlowMesh runs a python task's code
+# as uid 65534 (nobody), which then could not even `import asyncio`. Open /root for traversal only: its own
+# files stay private, everything under it is already world-readable. The check fails the build if it regresses.
+RUN chmod 711 /root \
+ && setpriv --reuid=65534 --regid=65534 --clear-groups python3 -c "import asyncio, vllm_harness; print('importable as nobody')"
 
 LABEL org.opencontainers.image.source="https://github.com/mlsys-io/hello-mlsys-agent" \
       org.opencontainers.image.licenses="MIT" \

@@ -38,6 +38,24 @@ points: []
 """
 
 
+SETTING_NAMES = {
+    "serving.max_concurrency": "Max concurrency", "serving.gpu_memory_utilization": "GPU memory share",
+    "serving.chunked_prefill_tokens": "Prefill chunk (tokens)", "serving.kv_fraction": "KV-cache share",
+    "serving.kv_budget_gib": "KV-cache budget (GiB)", "serving.continuous_batching": "Continuous batching",
+    "deployments.model": "Model", "deployments.context_tokens": "Context length (tokens)",
+    "deployments.replicas": "Replicas",
+}
+
+
+def out_of_space_message(path, value, rule):
+    """A design value the task does not allow, in words a person can act on ("Max concurrency must be between
+    1 and 64"), not the decision-space path and the word 'outside'."""
+    name = SETTING_NAMES.get(path) or path.split(".")[-1].replace("_", " ").capitalize()
+    if rule["type"] == "enum":
+        return f"{name} must be one of {', '.join(str(v) for v in rule['values'])}"
+    return f"{name} must be between {rule['min']:g} and {rule['max']:g}"
+
+
 def sections(text):
     """Markdown body by heading; text before the first heading is under ''."""
     parts, current = {"": []}, ""
@@ -386,7 +404,7 @@ class Lab:
                 if value is None:
                     continue
                 valid = (value in rule["values"] and any(type(value) is type(v) and value == v for v in rule["values"])) if rule["type"] == "enum" else type(value) in {int, float} and rule["min"] <= value <= rule["max"]
-                require(valid, "E_OUT_OF_SPACE", f"{path}={value} outside decision space", field=path)
+                require(valid, "E_OUT_OF_SPACE", out_of_space_message(path, value, rule), field=path)
         # Reject nondefault parameters even if their field exists in another task's schema.
         explicit = raw["strategy"]
         def leaves(obj, prefix=""):

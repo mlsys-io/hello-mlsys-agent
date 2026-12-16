@@ -9,22 +9,33 @@
 #
 # Weights of Qwen3 0.6B and 1.7B are baked as a read-only hub cache (MLAB_HF_RO_CACHE=/cache/hf): the AMD lab
 # only reaches a few HTTPS hosts (huggingface.co is blocked), and a run must not download anything anyway.
-# amdsmi comes with the ROCm image (in the image's PYTHONPATH); vllm_harness finds it by itself, so
-# PYTHONPATH can be /opt/mlab alone. The build check fails if amdsmi is not importable.
+# amdsmi comes with the ROCm image, through the PYTHONPATH it sets: keep that entry (vLLM imports amdsmi itself to
+# find the ROCm device). The build check fails if amdsmi is not importable as nobody.
 FROM rocm/vllm:rocm10.1.0_ubuntu24.04_py3.14-pytorch_2.13.0_vllm-0.29.0@sha256:e0ea9a10b729573ea8598bdc073bda0ea382fe1037eec7c0761b6fa7f46baaf4
 
-ENV PYTHONUNBUFFERED=1 PYTHONPATH=/opt/mlab MLAB_HF_RO_CACHE=/cache/hf
+ENV PYTHONUNBUFFERED=1 MLAB_HF_RO_CACHE=/cache/hf
 # Weights first (their own layer): they change only when a pinned revision does, not with the harness.
 RUN HF_HUB_DISABLE_TELEMETRY=1 python3 -c "from huggingface_hub import snapshot_download as d; \
 d('Qwen/Qwen3-0.6B', revision='c1899de289a04d12100db370d81485cdf75e47ca', cache_dir='/cache/hf'); \
 d('Qwen/Qwen3-1.7B', revision='70d244cc86ccca08cf5af4e1e306ecf908b1ad5e', cache_dir='/cache/hf')" \
  && chmod -R a+rX /cache/hf
 COPY packages/lab/src/mlab/sandbox/vllm_harness.py /opt/mlab/vllm_harness.py
+# FlowMesh runs a python task as uid 65534, whose HOME is /nonexistent, so every cache vLLM, torch.compile
+# (inductor) and triton keep under $HOME has to live in /tmp (a tmpfs there). PYTHONPATH keeps the base image's own
+# entry, which holds amdsmi: vLLM's ROCm detection runs `import amdsmi` in its own process and, without it, stops at
+# "Failed to infer device type" (the harness alone finds amdsmi by a glob, which vLLM's server process does not).
+ENV PYTHONPATH=/opt/mlab:${PYTHONPATH} HOME=/tmp XDG_CACHE_HOME=/tmp/.cache VLLM_CACHE_ROOT=/tmp/vllm-cache \
+    TORCHINDUCTOR_CACHE_DIR=/tmp/torchinductor TRITON_CACHE_DIR=/tmp/triton
 RUN python3 -c "import vllm_harness as h, aiohttp, vllm; \
 assert h.cached_snapshot('Qwen/Qwen3-0.6B', h.REVISIONS['Qwen/Qwen3-0.6B']), 'baked 0.6B incomplete'; \
 assert h.cached_snapshot('Qwen/Qwen3-1.7B', h.REVISIONS['Qwen/Qwen3-1.7B']), 'baked 1.7B incomplete'; \
 smi = h.amdsmi_module(); assert smi is not None, 'no amdsmi for the AMD card and its power'; \
 print('rocm sandbox harness ok, vllm', vllm.__version__, '- weights baked: 0.6B, 1.7B - amdsmi via', smi.__file__)"
+# This image's python lives under /root/.local/share/uv (a root-only home). FlowMesh runs a python task's code
+# as uid 65534 (nobody), which then could not even `import asyncio`. Open /root for traversal only: its own
+# files stay private, everything under it is already world-readable. The check fails the build if it regresses.
+RUN chmod 711 /root \
+ && setpriv --reuid=65534 --regid=65534 --clear-groups python3 -c "import asyncio, amdsmi, vllm_harness; print('importable as nobody, amdsmi from', amdsmi.__file__)"
 
 LABEL org.opencontainers.image.source="https://github.com/mlsys-io/hello-mlsys-agent" \
       org.opencontainers.image.licenses="MIT" \

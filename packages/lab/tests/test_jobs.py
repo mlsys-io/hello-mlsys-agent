@@ -132,7 +132,7 @@ def test_evaluate_grades_designs_and_rejects_out_of_space_ones():
     assert rows[("baseline", "development")]["objective"] == {"direction": "max", "metric": "goodput_tok_s", "value": 22.4}
     assert rows[("c4", "development")]["meets_constraints"] is False
     assert rows[("c4", "development")]["metrics"]["ttft_ms.p99"] > 2000
-    assert rows[("bad", None)]["status"] == "rejected" and "outside decision space" in rows[("bad", None)]["error"]["message"]
+    assert rows[("bad", None)]["status"] == "rejected" and rows[("bad", None)]["error"]["message"] == "Max concurrency must be between 1 and 64"
 
 
 def test_evaluate_matches_the_workspace_simulate_path(tmp_path):
@@ -402,3 +402,14 @@ def test_development_resamples_cover_the_other_tasks(task):
                                                  "workloads": [], "resamples": [{"seed": 5, "variant": "development"}]})))
     [row] = out["results"]
     assert row["workload"] == "resample:development:5" and row["status"] == "succeeded"
+
+
+def test_out_of_space_messages_say_the_allowed_range():
+    from mlab.core.workspace import out_of_space_message
+    rng = {"type": "range", "min": 1, "max": 64}
+    assert out_of_space_message("serving.max_concurrency", 999, rng) == "Max concurrency must be between 1 and 64"
+    assert out_of_space_message("serving.gpu_memory_utilization", 0.99, {"type": "range", "min": 0.5, "max": 0.95}) \
+        == "GPU memory share must be between 0.5 and 0.95"
+    assert out_of_space_message("deployments.model", "x", {"type": "enum", "values": ["llm-0.6b", "llm-1.7b"]}) \
+        == "Model must be one of llm-0.6b, llm-1.7b"
+    assert out_of_space_message("serving.some_new_knob", 0, rng) == "Some new knob must be between 1 and 64"

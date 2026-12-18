@@ -6,9 +6,9 @@ Any job runner can call them, so the same code serves a laptop, CI and a cluster
     from mlab.jobs import run; run("simulate", payload_text)           # e.g. a FlowMesh/Lumilake python task
 
 Jobs
-  simulate   {"requests": [<mlab.simulator.v1 request>, ...]}  ->  {"results": [{"status", "response"}, ...]}
+  simulate   {"requests": [<mlab.simulator.v1 or v2 request>, ...]}  ->  {"results": [{"status", "response"}, ...]}
              Pass each request as its exact JSON text (a string) to keep its input_sha256; an object is accepted
-             and serialized compactly. Each "response" is the exact JSON text POST /v1/simulate would return.
+             and serialized compactly. Each "response" is the exact JSON text the matching simulate endpoint would return.
   sweep      {"task": "9.2" | "9.3"}  ->  the reference optimum (mlab.teacher.sweep) for the exercise profile
   calibrate  {"train": <dataset>, "holdout": <dataset>, "current_profile": <profile> | null, "version": "vN",
               "budgets": {...} | null, "allow_test_fixture": false}
@@ -29,6 +29,7 @@ Jobs
 
 `templates`, `evaluate` and `sweep` take an optional "profile": the exercise profile, one per target GPU.
   protocol-v1.20  RX 9070 XT (the default; unchanged)        protocol-v1.21  RTX 5080 (16 GB, 960 GB/s, 112.6 dense BF16 TFLOPS)
+  native-w7900d-v1  9.2 and 9.3 with independent TP and PP on a single node, in-tree simulation only.
 
 Errors exit with status 2 and print {"schema", "ok": false, "error": {"code", "message"}}.
 """
@@ -139,7 +140,11 @@ def _exercise(task, profile=None):
         raise JobError("E_SCHEMA", f"'task' must be one of {', '.join(TASK_IDS)}")
     scratch = Path(tempfile.mkdtemp(prefix="mlab-job-"))
     try:
-        initialize(scratch / "ws", task, "mlsys", simulator_profile=profile or PROFILE)
+        from .core.io import LabError
+        try:
+            initialize(scratch / "ws", task, "mlsys", simulator_profile=profile or PROFILE)
+        except LabError as error:
+            raise JobError(error.code, str(error)) from error
         lab = Lab(scratch / "ws", readonly=True)
         try:
             yield lab
@@ -242,17 +247,25 @@ def _judged_run(lab, client, candidate, seed, workload, holdout, reference, extr
     simulator request (default "<candidate>:<seed>:<workload>")."""
     from .backends.simulator_backend import request_bytes
     from .backends.simulator_http import SimulatorAPIError
+    from .core.io import LabError
     from .core.metrics import get_metric, verdict
     objective = lab.task["objective"]
-    spec = lab.make_spec(candidate, seed, 0, "holdout" if holdout else "development", holdout, reference)
     row = {"candidate_id": candidate["id"], "seed": seed, "workload": workload, **extra}
     try:
+        spec = lab.make_spec(candidate, seed, 0, "holdout" if holdout else "development", holdout, reference)
         raw_request = request_bytes(lab.root, spec, label or f"{candidate['id']}:{seed}:{workload}",
                                     lab.config["simulator_service"])
+    except (LabError, ValueError) as error:
+        return {**row, "status": "rejected",
+                "error": {"code": getattr(error, "code", "E_SCHEMA"), "message": str(error)[:400]}}
+    try:
         result = client.simulate(raw_request)["result"]
     except SimulatorAPIError as error:
         return {**row, "status": "rejected",
                 "error": {"code": error.error.get("code", "E_SIMULATOR"), "message": str(error)[:400]}}
+    if "tp" in spec["strategy"]["deployments"][0]["parallel"]:
+        row.update(deployments=spec["strategy"]["deployments"], per_device=result["metrics"]["per_device"],
+                   calibration=result["calibration"], input_sha256=result["input_sha256"])
     judged, constraints = verdict(result["metrics"], lab.task, {"passes_floor": True},
                                   result["status"], result["failure_class"])
     value = get_metric(result["metrics"], objective["metric"]) if objective.get("metric") else None
@@ -303,7 +316,7 @@ def evaluate(payload):
         max_x = capacity.MAX_X if option is True else option.get("max_x", capacity.MAX_X)
         if type(max_x) not in (int, float) or not 1 <= max_x <= capacity.MAX_X:
             raise JobError("E_SCHEMA", f"max_x must be in [1, {capacity.MAX_X}]")
-    from .backends.simulator_http import SimulatorInProcessClient
+    from .backends.simulator_http import client_for
     from .core.io import LabError
     candidates = payload.get("candidates")
     seeds = payload.get("seeds", [42])
@@ -317,9 +330,9 @@ def evaluate(payload):
         raise JobError("E_SCHEMA", "'workloads' must be a nonempty list of names")
     if len(candidates) * len(seeds) * (len(workloads) + len(resamples)) > MAX_EVALUATIONS:
         raise JobError("E_BUDGET", f"at most {MAX_EVALUATIONS} candidate x seed x (workload + resample) evaluations per job")
-    client = SimulatorInProcessClient()
     results = []
     with _exercise(payload.get("task"), _profile(payload)) as lab:
+        client = client_for(lab.config["simulator_service"], lab.config["run_timeout_s"])
         unknown = sorted(set(workloads) - {"development", *lab.task["holdouts"]})
         if unknown:
             raise JobError("E_SCHEMA", f"unknown workloads {unknown}; use development or {lab.task['holdouts']}")

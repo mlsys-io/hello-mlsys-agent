@@ -496,7 +496,8 @@ def serve(root, simulator="mlsys", provider=None, agent="sdk", port=8765, browse
     url = f"http://127.0.0.1:{port}/"
     print(f"Course directory: {course.root} ({len(course.sessions())} sessions; start new ones on the page)")
     print(f"Simulator: {settings['simulator']}; hardware: {settings['hardware']}; agent: {agent}" + (f", {settings['provider']}" if settings.get("provider") else ""))
-    if settings["simulator"] != simulator or settings.get("provider") != provider:
+    if (settings["simulator"] != simulator or settings.get("provider") != provider
+            or settings.get("simulator_profile") != simulator_profile):
         print("This course directory keeps the settings it was created with; use a new directory for another simulator or model.")
     print(f"Open: {url} (on a remote machine, use the address your editor's port forward gives)")
     if browser:

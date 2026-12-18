@@ -1,8 +1,8 @@
 """HTTP and in-process transports plus lossless result adaptation for the simulator.
 
-Both transports exchange the same ``mlab.simulator.v1`` bytes. The in-process one
-calls ``mlsys_sim.agent_service.handle_agent_request`` (the core of
-``POST /v1/simulate``) when the in-tree simulator is installed, so no server is needed.
+Both transports exchange the same versioned bytes. The in-process one
+calls ``mlsys_sim.agent_service.handle_agent_request`` (the core of both
+versioned simulate endpoints) when the in-tree simulator is installed, so no server is needed.
 No model aliases, scheduling or performance estimates live here.
 The caller selects explicit catalog identities and retains the raw exchange.
 """
@@ -13,8 +13,15 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from ..contracts import RequestObservation
-from ..contracts.simulator import RunRequest, check_response
+from ..contracts.simulator import RunRequest, RunResponse, check_exchange
 from ..core.metrics import calculate
+from . import native_parallel as native
+
+V1 = "mlab.simulator.v1"
+WIRE = {
+    V1: ("/v1", RunRequest, RunResponse),
+    native.SCHEMA: ("/v2", native.NativeRequest, native.NativeResponse),
+}
 
 
 class SimulatorAPIError(RuntimeError):
@@ -56,10 +63,11 @@ def decode_response(raw):
     return result
 
 
-def adapt_response(request_bytes, payload):
+def adapt_response(request_bytes, payload, *, protocol=V1):
     """Validate the wire record and calculate metrics without inventing observations."""
-    request = RunRequest.model_validate_json(request_bytes, strict=True)
-    response = check_response(request_bytes, payload)
+    _, request_type, response_type = WIRE[protocol]
+    request = request_type.model_validate_json(request_bytes, strict=True)
+    response = check_exchange(request_bytes, request, response_type.model_validate(payload, strict=True))
     if response.evidence_level != "simulated":
         raise ValueError("The simulator HTTP client requires real simulated evidence")
     inputs = {row.request_id: row for row in request.workload.requests}
@@ -105,7 +113,9 @@ def adapt_response(request_bytes, payload):
 class SimulatorHTTPClient:
     """One attempt per operation; the service owns its queue and execution state."""
 
-    def __init__(self, base_url="http://127.0.0.1:8877", timeout_s=1830):
+    def __init__(self, base_url="http://127.0.0.1:8877", timeout_s=1830, *, protocol=V1):
+        self.protocol = protocol
+        self.prefix, self.request_type, _ = WIRE[protocol]
         self.base_url = base_url.rstrip("/")
         parsed = urlsplit(self.base_url)
         if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password
@@ -143,16 +153,16 @@ class SimulatorHTTPClient:
         return payload, raw, headers
 
     def catalog(self):
-        payload, _, _ = self._exchange("/v1/catalog")
+        payload, _, _ = self._exchange(self.prefix + "/catalog")
         return payload
 
     def simulate(self, request_bytes):
         if not isinstance(request_bytes, bytes):
             raise TypeError("Pass exact UTF-8 request bytes")
-        RunRequest.model_validate_json(request_bytes, strict=True)
-        payload, raw, headers = self._exchange("/v1/simulate", request_bytes)
+        self.request_type.model_validate_json(request_bytes, strict=True)
+        payload, raw, headers = self._exchange(self.prefix + "/simulate", request_bytes)
         try:
-            result = adapt_response(request_bytes, payload)
+            result = adapt_response(request_bytes, payload, protocol=self.protocol)
         except (ValueError, TypeError) as error:
             raise SimulatorProtocolError(str(error), raw) from error
         return {"result": result, "response_bytes": raw, "headers": headers}
@@ -174,7 +184,9 @@ class SimulatorInProcessClient:
 
     base_url = INPROCESS
 
-    def __init__(self, timeout_s=1830):
+    def __init__(self, timeout_s=1830, *, protocol=V1):
+        self.protocol = protocol
+        self.request_type = WIRE[protocol][1]
         if type(timeout_s) not in {int, float} or not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("Simulation timeout must be positive and finite")
         self.timeout_s = timeout_s
@@ -186,15 +198,18 @@ class SimulatorInProcessClient:
 
     def catalog(self):
         from mlsys_sim.agent_service import get_agent_service_catalog
-        return get_agent_service_catalog()
+        return get_agent_service_catalog() if self.protocol == V1 else get_agent_service_catalog(protocol=self.protocol)
 
     def simulate(self, request_bytes):
         if not isinstance(request_bytes, bytes):
             raise TypeError("Pass exact UTF-8 request bytes")
-        RunRequest.model_validate_json(request_bytes, strict=True)
+        self.request_type.model_validate_json(request_bytes, strict=True)
         from mlsys_sim.agent_service import handle_agent_request
         try:
-            status, body = handle_agent_request(request_bytes)
+            if self.protocol == V1:
+                status, body = handle_agent_request(request_bytes)
+            else:
+                status, body = handle_agent_request(request_bytes, protocol=self.protocol)
         except Exception as error:  # the HTTP service maps the same failures to 500
             raise SimulatorTransportError("In-process simulator failed: " + type(error).__name__) from error
         raw = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -202,14 +217,18 @@ class SimulatorInProcessClient:
         if status != 200:
             raise SimulatorAPIError(status, body.get("error") or {"code": "INVALID_RESPONSE", "message": ""}, raw, headers)
         try:
-            result = adapt_response(request_bytes, decode_response(raw))
+            result = adapt_response(request_bytes, decode_response(raw), protocol=self.protocol)
         except (ValueError, TypeError) as error:
             raise SimulatorProtocolError(str(error), raw) from error
         return {"result": result, "response_bytes": raw, "headers": headers}
 
 
-def client_for(endpoint, timeout_s):
+def client_for(settings, timeout_s):
     """The transport a workspace was configured with."""
-    if endpoint == INPROCESS:
-        return SimulatorInProcessClient(timeout_s=timeout_s)
-    return SimulatorHTTPClient(endpoint, timeout_s=timeout_s)
+    if isinstance(settings, str):
+        settings = {"base_url": settings}
+    endpoint = settings["base_url"]
+    protocol = native.SCHEMA if settings.get("catalog_version") == native.CATALOG or endpoint == native.PROFILE else V1
+    if endpoint in {INPROCESS, native.PROFILE}:
+        return SimulatorInProcessClient(timeout_s=timeout_s, protocol=protocol)
+    return SimulatorHTTPClient(endpoint, timeout_s=timeout_s, protocol=protocol)

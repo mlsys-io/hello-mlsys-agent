@@ -106,7 +106,9 @@ def workspace_view(course, task, sessions):
         from ..core.workspace import examples_directory
         templates = [load(path) for path in sorted((examples_directory(lab.root, task) / "candidates").glob("*.yaml"))]
         catalog = load(lab.root / "task/catalog.json")
+        from ..backends import native_parallel
         return {"task": task, "session": sessions[-1]["id"],
+                "simulation_only": lab.config.get("simulator_profile") == native_parallel.PROFILE,
                 "sessions": [{key: session[key] for key in ("id", "task", "number", "created_at")} for session in sessions], "overview": overview,
                 "experiments": experiments, "runs": runs, "measurements": measurements, "notes": notes,
                 "conclusions": conclusions, "templates": templates, "rules": lab.task["decision_space"],

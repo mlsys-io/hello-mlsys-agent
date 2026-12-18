@@ -1203,6 +1203,13 @@ tr:last-child td {
 }
 .placement {
   margin-top: 20px;
+  display: grid;
+  gap: 8px;
+}
+.rank-groups {
+  display: grid;
+  gap: 4px;
+  font: 12px/1.5 var(--mono);
 }
 .device-options {
   display: flex;

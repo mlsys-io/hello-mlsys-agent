@@ -278,6 +278,7 @@ def run_requests(lab, run_id):
             "path_kind": "completion_chain",
             "rows": [{"id": r["request_id"], "lane": lane(r["request_id"]), "ready": rounded(r["ready_ms"]), "first": rounded(r["first_token_ms"]),
                       "finish": rounded(r["finished_ms"]), "status": r["status"], "depends_on": r["depends_on"],
+                      "replica_index": r.get("replica_index"), "device_ids": r.get("device_ids", []),
                       "ttft": rounded(r["first_token_ms"] - r["ready_ms"]) if r["first_token_ms"] is not None and r["ready_ms"] is not None else None,
                       "input_tokens": workload.get(r["request_id"], {}).get("input_tokens"), "critical": r["request_id"] in path} for r in rows]}
 

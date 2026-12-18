@@ -9,11 +9,13 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from mlsys_sim import agent_adapter
 from mlsys_sim.agent_catalog import CATALOG_VERSION
-from mlsys_sim.agent_contract import validate_agent_response
+from mlsys_sim.agent_contract import PARALLEL_SCHEMA, validate_agent_response
 from mlsys_sim.agent_service import (MAX_AGENT_BODY_BYTES, MAX_AGENT_WALL_S,
                                       create_agent_server, get_agent_service_catalog, handle_agent_request,
                                       run_agent_isolated)
+from mlsys_sim.schema import SimulationError
 
 
 def agent_fixture():
@@ -39,6 +41,21 @@ def body_fixture():
     return json.dumps(agent_fixture(), ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
 
 
+def parallel_fixture():
+    catalog = get_agent_service_catalog(protocol=PARALLEL_SCHEMA)
+    request = agent_fixture()
+    request.update(schema=PARALLEL_SCHEMA, catalog_version=catalog["catalog_version"],
+                   experiment_sha256=catalog["experiment_sha256"])
+    request["infra"]["nodes"][0]["devices"] = [
+        {"id": f"gpu{i}", "hardware": "w7900d"} for i in range(8)]
+    request["strategy"]["deployments"][0].update(
+        model="qwen3-4b", replicas=2, parallel={"tp": 2, "pp": 2},
+        devices=[f"gpu{i}" for i in (3, 1, 4, 5, 2, 7, 0, 6)])
+    rows = request["workload"]["requests"]
+    rows.append(dict(rows[0], request_id="r2"))
+    return request
+
+
 class InProcessAgentTests(unittest.TestCase):
     """``handle_agent_request`` returns what ``POST /v1/simulate`` would send, without a socket."""
 
@@ -50,6 +67,60 @@ class InProcessAgentTests(unittest.TestCase):
         self.assertEqual(body["evidence_level"], "simulated")
         self.assertEqual(body["input_sha256"], "sha256:" + hashlib.sha256(raw).hexdigest())
         validate_agent_response(raw, body)
+
+    def test_v2_invalid_configurations_do_not_launch_a_worker(self):
+        def unexpected_worker(raw, timeout):
+            self.fail("invalid configuration reached the worker")
+
+        for case in ("missing pp", "mixed", "boolean", "unsupported tp", "missing rank", "shared device",
+                     "unknown GPU", "hardware", "two nodes", "kv", "asset path", "changed experiment", "precision"):
+            with self.subTest(case=case):
+                request = parallel_fixture()
+                deployment = request["strategy"]["deployments"][0]
+                nodes = request["infra"]["nodes"]
+                if case == "missing pp":
+                    del deployment["parallel"]["pp"]
+                elif case == "mixed":
+                    deployment["parallel"]["degree"] = 4
+                elif case == "boolean":
+                    deployment.update(parallel={"tp": True, "pp": 4})
+                elif case == "unsupported tp":
+                    deployment.update(parallel={"tp": 3, "pp": 1}, devices=deployment["devices"][:6])
+                elif case == "missing rank":
+                    deployment["devices"].pop()
+                elif case == "shared device":
+                    request["strategy"]["deployments"].append(
+                        dict(deployment, model="qwen3-0.6b", replicas=1, devices=deployment["devices"][:4]))
+                elif case == "unknown GPU":
+                    nodes[0]["devices"][0]["id"] = "gpu8"
+                    deployment["devices"][6] = "gpu8"
+                elif case == "hardware":
+                    nodes[0]["devices"][0]["hardware"] = "rx9070xt"
+                elif case == "two nodes":
+                    nodes.append({"id": "node1", "devices": [nodes[0]["devices"].pop()]})
+                elif case == "kv":
+                    del request["strategy"]["serving"]["kv_budget_gib"]
+                elif case == "asset path":
+                    request["experiment_path"] = "custom.json"
+                elif case == "changed experiment":
+                    request["experiment_sha256"] = "sha256:" + "0" * 64
+                elif case == "precision":
+                    deployment["weight_precision"] = "FP8"
+                status, body = handle_agent_request(json.dumps(request).encode(), unexpected_worker,
+                                                    protocol=PARALLEL_SCHEMA)
+                self.assertEqual(status, 422, body)
+
+    def test_v2_wrong_simulator_rank_order_is_rejected(self):
+        simulate = agent_adapter.simulate_dag
+
+        def bad_rank(plan):
+            report = simulate(plan)
+            report["devices"][0]["stage_index"] = 1
+            return report
+
+        with patch.object(agent_adapter, "simulate_dag", side_effect=bad_rank):
+            with self.assertRaisesRegex(SimulationError, "rank placement"):
+                agent_adapter.simulate_agent_request(json.dumps(parallel_fixture()).encode())
 
     def test_unknown_model_is_422_with_structured_error(self):
         request = agent_fixture()
@@ -147,6 +218,37 @@ class AgentHTTPTests(unittest.TestCase):
     def post(self, raw=None):
         return self.request("POST", "/v1/simulate", raw if raw is not None else body_fixture(),
                             {"Content-Type": "application/json"})
+
+    def test_v2_catalog_version_boundary_and_ordered_replica_placement(self):
+        status, _, data = self.request("GET", "/v2/catalog")
+        catalog = json.loads(data)
+        self.assertEqual(status, 200)
+        self.assertEqual(catalog["protocol"], PARALLEL_SCHEMA)
+        self.assertEqual(catalog["support"]["tp_degrees"], [1, 2, 4, 8])
+        self.assertEqual(catalog["support"]["pp_degrees"], list(range(1, 9)))
+        self.assertEqual(catalog["http"]["simulate_path"], "/v2/simulate")
+        self.assertEqual(json.loads(self.request("GET", "/v1/catalog")[2]), get_agent_service_catalog())
+        request = parallel_fixture()
+        raw = json.dumps(request, ensure_ascii=False, indent=2).encode() + b"\n"
+        headers = {"Content-Type": "application/json"}
+        self.assertEqual(self.post(raw)[0], 422)
+        self.assertEqual(self.request("POST", "/v2/simulate", body_fixture(), headers)[0], 422)
+        status, _, data = self.request("POST", "/v2/simulate", raw, headers)
+        body = json.loads(data)
+        self.assertEqual(status, 200, body)
+        validate_agent_response(raw, body)
+        self.assertEqual(body["status"], "succeeded")
+        self.assertEqual(body["schema"], PARALLEL_SCHEMA)
+        self.assertEqual(body["input_sha256"], "sha256:" + hashlib.sha256(raw).hexdigest())
+        self.assertEqual(body["effective_config"]["strategy"], request["strategy"])
+        devices = request["strategy"]["deployments"][0]["devices"]
+        self.assertEqual({r["replica_index"] for r in body["requests"]}, {0, 1})
+        for row in body["requests"]:
+            start = 4 * row["replica_index"]
+            self.assertEqual(row["device_ids"], devices[start:start + 4])
+        body["requests"][0]["device_ids"].pop()
+        with self.assertRaisesRegex(SimulationError, "placement"):
+            validate_agent_response(raw, body)
 
     def test_catalog_and_head_are_local_json_with_shared_security_headers(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")

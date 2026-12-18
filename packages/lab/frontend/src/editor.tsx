@@ -26,7 +26,7 @@ import {
   type Experiment,
   type Workspace,
 } from './api';
-import { Button, ErrorLine, Modal } from './ui';
+import { Button, ErrorLine, Modal, RankGroups, rankCount } from './ui';
 
 function getValue(object: Data, parts: string[]): any {
   return parts.reduce<any>((value, key) => value?.[key], object);
@@ -36,6 +36,15 @@ function setValue(object: Data, parts: string[], value: any) {
   const parent = parts.slice(0, -1).reduce<Data>((item, key) => (item[key] ||= {}), object);
   if (value === undefined) delete parent[last];
   else parent[last] = value;
+}
+
+function resizePlacement(pools: Data[], index: number, devices: string[]) {
+  const pool = pools[index];
+  const count = rankCount(pool);
+  if (!Number.isInteger(count) || count < 1) return;
+  const used = new Set(pools.flatMap((item) => item.devices));
+  const free = devices.filter((id) => !used.has(id));
+  pool.devices = [...pool.devices, ...free].slice(0, count);
 }
 
 function editableContent(value: Experiment) {
@@ -165,6 +174,7 @@ export function Editor({
     workspace.infra[candidate.infra]?.nodes.flatMap((node: Data) =>
       node.devices.map((device: Data) => device.id),
     ) || [];
+  const native = Boolean(workspace.rules['deployments.parallel.tp']);
   return (
     <div className="editor-page">
       <div className="page-heading">
@@ -191,10 +201,12 @@ export function Editor({
             <Save size={15} />
             {t('Save draft')}
           </Button>
-          <Button busy={busy} onClick={arrangeMeasurement}>
-            <Cpu size={15} />
-            {t('Arrange measurement')}
-          </Button>
+          {!workspace.simulation_only && (
+            <Button busy={busy} onClick={arrangeMeasurement}>
+              <Cpu size={15} />
+              {t('Arrange measurement')}
+            </Button>
+          )}
           <Button className="primary" disabled={busy} onClick={() => setReview(true)}>
             <Play size={15} />
             {t('Run simulations')}
@@ -400,7 +412,15 @@ export function Editor({
                             active > 0 && JSON.stringify(previous) !== JSON.stringify(value);
                           const change = (value: any) =>
                             update((draft) => {
-                              setValue(draft.candidates[active].strategy, parts, value);
+                              const strategy = draft.candidates[active].strategy;
+                              setValue(strategy, parts, value);
+                              if (
+                                native &&
+                                (path.startsWith('deployments.parallel.') ||
+                                  path === 'deployments.replicas')
+                              ) {
+                                resizePlacement(strategy.deployments, index, devices);
+                              }
                             });
                           return (
                             <label className={changed ? 'changed-field' : ''} key={path}>
@@ -416,7 +436,9 @@ export function Editor({
                                     )
                                   }
                                 >
-                                  <option value="">{t('Default')}</option>
+                                  {path !== 'deployments.parallel.tp' && (
+                                    <option value="">{t('Default')}</option>
+                                  )}
                                   {rule.values.map((item: any) => (
                                     <option key={JSON.stringify(item)} value={JSON.stringify(item)}>
                                       {typeof item === 'boolean'
@@ -452,13 +474,20 @@ export function Editor({
                         })}
                     </div>
                     {group === 'deployments' && (
-                      <label className="placement">
+                      <div className="placement">
                         {t('Devices')}
                         <div className="device-options">
                           {devices.map((device: string) => (
                             <label key={device}>
                               <input
                                 type="checkbox"
+                                disabled={
+                                  native &&
+                                  candidate.strategy.deployments.some(
+                                    (pool: Data, i: number) =>
+                                      i !== index && pool.devices.includes(device),
+                                  )
+                                }
                                 checked={candidate.strategy.deployments[index].devices.includes(
                                   device,
                                 )}
@@ -478,7 +507,8 @@ export function Editor({
                             </label>
                           ))}
                         </div>
-                      </label>
+                        {native && <RankGroups pool={candidate.strategy.deployments[index]} />}
+                      </div>
                     )}
                   </div>
                 ),

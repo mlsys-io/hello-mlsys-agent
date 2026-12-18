@@ -9,7 +9,8 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from ..contracts import ENVIRONMENT_FAILURES, Candidate, MeasurementPlan, Plan, RunSpec, TaskDefinition
+from ..contracts import ENVIRONMENT_FAILURES, Candidate, MeasurementPlan, NativeStrategy, Plan, RunSpec, TaskDefinition
+from ..backends import native_parallel as native
 from .io import ROOT, TERMINAL, LabError, atomic, dump, hashed, inside, load, project_claude, require, tool_path
 from .metrics import get_metric, percentile
 from .locking import budget_locked
@@ -119,6 +120,9 @@ def initialize(destination, task_id, simulator="mlsys", provider=None, hardware=
     require((hardware == "remote") == bool(hardware_url), "E_SCHEMA", "--hardware remote needs --hardware-url, and only it", 2)
     from ..backends.simulator_profiles import PROFILES, prepare, service_settings
     require(simulator_profile is None or simulator_profile in PROFILES, "E_SCHEMA", "Unknown simulator profile", 2)
+    if simulator_profile == native.PROFILE:
+        require(task_id in native.TASKS and hardware != "remote", "E_SCHEMA",
+                f"{native.PROFILE} supports simulation of 9.2 and 9.3 only", 2)
     service = service_settings(simulator_url, simulator_profile) if simulator == "mlsys" else None
     destination = Path(destination).resolve()
     require(not destination.exists(), "E_SCHEMA", "destination exists; choose a new directory", 2)
@@ -385,7 +389,11 @@ class Lab:
     def validate_candidate(self, raw, seed=42):
         """One candidate checked against the task's schema, decision space and placement rules (and, on the
         simulator, a preflight of its request); returns the normalized candidate. Shared by plans and jobs."""
-        candidate = dump(Candidate.model_validate(raw))
+        validated = Candidate.model_validate(raw)
+        parallel_profile = self.config.get("simulator_profile") == native.PROFILE
+        require(isinstance(validated.strategy, NativeStrategy) == parallel_profile, "E_MECHANISM_UNSUPPORTED",
+                f"Only {native.PROFILE} accepts and requires parallel.tp and parallel.pp")
+        candidate = dump(validated)
         catalog = load(self.root / "task/catalog.json")
         require(candidate["infra"] in self.task["infra_options"], "E_OUT_OF_SPACE", "infra not in task decision space")
         strategy = candidate["strategy"]
@@ -414,15 +422,17 @@ class Lab:
                 return [item for key, value in obj.items() for item in leaves(value, prefix + "." + key if prefix else key)]
             return [prefix]
         permitted = set(self.task["decision_space"]) | {"deployments.devices"}
+        if parallel_profile and strategy["serving"]["kv_fraction"] is None:
+            permitted.add("serving.kv_fraction")
         for leaf in leaves(explicit):
             require(leaf in permitted, "E_OUT_OF_SPACE", f"{leaf} is not configurable in this task")
         infra = catalog["infra"][candidate["infra"]]
         devices = {d["id"] for n in infra["nodes"] for d in n["devices"]}
-        for deployment in strategy["deployments"]:
-            require(set(deployment["devices"]) <= devices, "E_OUT_OF_SPACE", "unknown device")
-            require(len(set(deployment["devices"])) == len(deployment["devices"]), "E_SCHEMA", "duplicate device placement", 2)
-            degree = deployment["parallel"]["degree"]
-            require((deployment["parallel"]["kind"] != "none" or degree == 1) and len(deployment["devices"]) == degree * deployment["replicas"], "E_SCHEMA", "placement must match parallel degree times replicas", 2)
+        for deployment in validated.strategy.deployments:
+            require(set(deployment.devices) <= devices, "E_OUT_OF_SPACE", "unknown device")
+            require(len(set(deployment.devices)) == len(deployment.devices), "E_SCHEMA", "duplicate device placement", 2)
+            require(len(deployment.devices) == deployment.parallel.width * deployment.replicas, "E_SCHEMA",
+                    "placement must match replicas × TP × PP" if parallel_profile else "placement must match parallel degree times replicas", 2)
         if self.simulator == "mlsys":
             from ..backends.simulator_backend import request_bytes
             request_bytes(self.root, self.make_spec(candidate, seed, 0, "development"),
@@ -542,6 +552,13 @@ class Lab:
     def launch(self, jobs, kind, owner, folder):
         """Create runs for jobs that have no usable result yet, save the owner, then start the workers."""
         from ..backends.local import LocalBackend, ROLES, allocate, config_hash
+        if self.config.get("simulator_profile") == native.PROFILE:
+            from ..backends.simulator_backend import request_bytes
+            for job in jobs:
+                require(job["backend"] == "mlsys", "E_MECHANISM_UNSUPPORTED",
+                        "Native W7900D strategies are simulation only")
+                # Holdouts can modify concurrency after the development candidate was checked.
+                request_bytes(self.root, job["spec"], "preflight", self.config["simulator_service"])
         self.store.begin()
         try:
             existing = self.store.all("run")
@@ -880,6 +897,8 @@ class Lab:
         return "agent", "Some hardware runs failed for environment reasons and used no budget. mlab measure submit reruns only those.", "measure_retry"
 
     def measure_new(self, exploratory=False):
+        require(self.config.get("simulator_profile") != native.PROFILE, "E_MECHANISM_UNSUPPORTED",
+                "Native W7900D strategies are simulation only")
         position = self.current()
         current = self.measurement(required=False)
         require(exploratory or self.measure_stage(current) in {None, "measured"}, "E_NEEDS_APPROVAL",

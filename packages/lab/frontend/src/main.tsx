@@ -923,10 +923,12 @@ function ExperimentDetail({
             <MessageSquare size={15} />
             {t('Discuss')}
           </Button>
-          <Button onClick={() => onMeasure(experiment)} disabled={!experiment.approved}>
-            <Cpu size={15} />
-            {t('Measure')}
-          </Button>
+          {!workspace.simulation_only && (
+            <Button onClick={() => onMeasure(experiment)} disabled={!experiment.approved}>
+              <Cpu size={15} />
+              {t('Measure')}
+            </Button>
+          )}
           <Button className="primary" onClick={() => onClone(experiment)}>
             <Copy size={15} />
             {t('Modify and run again')}

@@ -125,10 +125,8 @@ class RunRequest(Data):
             raise ValueError("Infra device IDs must be unique")
         used = set()
         for deployment in models.values():
-            if deployment.parallel.kind == "none" and deployment.parallel.degree != 1:
-                raise ValueError("No parallelism requires degree 1")
             placement = deployment.devices
-            if (len(placement) != deployment.replicas * deployment.parallel.degree
+            if (len(placement) != deployment.replicas * deployment.parallel.width
                     or len(set(placement)) != len(placement) or set(placement) & used
                     or not set(placement) <= set(devices)):
                 raise ValueError("Placement must use exclusive, known devices in replica/rank order")
@@ -253,6 +251,11 @@ def check_response(request_bytes, payload):
     """Check identity, complete rows and timing semantics; no performance model."""
     request = RunRequest.model_validate_json(request_bytes, strict=True)
     response = RunResponse.model_validate(payload, strict=True)
+    return check_exchange(request_bytes, request, response)
+
+
+def check_exchange(request_bytes, request, response):
+    """Apply the same identity, placement and timing checks to typed local and HTTP records."""
     if response.client_request_id != request.client_request_id or response.input_sha256 != "sha256:" + hashlib.sha256(request_bytes).hexdigest():
         raise ValueError("Response does not identify the submitted input bytes")
     if response.catalog_version != request.catalog_version:
@@ -304,7 +307,7 @@ def check_response(request_bytes, payload):
         if row.status == "completed":
             model = source.target_model or next(iter(deployments))
             deployment = deployments[model]
-            degree = deployment.parallel.degree
+            degree = deployment.parallel.width
             start = row.replica_index * degree
             if (row.deployment_model != model or row.replica_index >= deployment.replicas
                     or row.device_ids != deployment.devices[start:start + degree]):

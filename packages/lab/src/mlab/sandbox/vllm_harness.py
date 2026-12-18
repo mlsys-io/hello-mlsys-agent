@@ -99,7 +99,8 @@ def plan(spec):
     if len(deployments) != 1:
         raise Unsupported("the sandbox serves one deployment on one GPU; this design has %d" % len(deployments))
     deployment = deployments[0]
-    if deployment.get("replicas", 1) != 1 or (deployment.get("parallel") or {}).get("degree", 1) != 1:
+    parallel = deployment.get("parallel") or {}
+    if deployment.get("replicas", 1) != 1 or parallel.get("degree", 1) != 1 or "tp" in parallel or "pp" in parallel:
         raise Unsupported("the sandbox has one GPU per run: replicas and parallelism are not available")
     if deployment["weight_precision"] != "BF16" or deployment.get("kv_precision", "BF16") != "BF16":
         raise Unsupported("only BF16 weights and KV cache are available")

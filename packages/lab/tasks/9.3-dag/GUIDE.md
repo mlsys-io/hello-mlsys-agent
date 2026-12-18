@@ -44,7 +44,7 @@ print(jobs.evaluate({**p, "candidates": [design], "workloads": ["development", "
 PY
 ```
 
-Each pool owns exclusive devices. Replicas equal device count divided by `tp`. Concurrency applies per replica, KV GiB per rank. The four assumed 48 GiB cards and analytical model geometry are frozen in `native/pools.json`. There is no hardware calibration or quality evaluation.
+Each pool owns exclusive devices in replica, pipeline stage, then tensor rank order. Replicas equal device count divided by `tp × pp`. The optional `pp` defaults to 1. To split the first template's two 32B GPUs into pipeline stages, use `design = jobs.templates(p)["templates"][0]` and `design["pools"]["32B"].update(tp=1, pp=2)`. Concurrency applies per replica, KV GiB per rank. The four assumed 48 GiB cards and analytical model geometry are frozen in `native/pools.json`. There is no hardware calibration or quality evaluation.
 
 The 613-request development and 292-request second traces preserve the shipped lengths, normalized times, model assignments and dependencies. Seed 42 is fixed. Rank completed designs by makespan within each workload. Set `ledger` to true for the node and device records. Follow `observed_completion_chain` backwards from the last completion. Release, queue and execution seconds on this chain sum to makespan. Execution includes interruptions. Independent service times are unavailable, so `critical_path_s` stays null.
 

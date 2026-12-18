@@ -16,8 +16,8 @@ import tempfile
 from pathlib import Path
 
 from mlab.backends.simulator_backend import request_bytes
-from mlab.backends.simulator_http import SimulatorInProcessClient
-from mlab.backends.simulator_profiles import PROFILE, PROFILES
+from mlab.backends.simulator_http import client_for
+from mlab.backends.simulator_profiles import PROFILE, PROFILES, native_candidates
 from mlab.core.io import load
 from mlab.core.metrics import get_metric, verdict
 from mlab.core.store import now
@@ -28,6 +28,9 @@ OUT = Path(__file__).resolve().parent / "reference"
 
 def grid(task_id, baseline):
     """Candidate strategies around the baseline, within the exercise's decision space."""
+    if "tp" in baseline["strategy"]["deployments"][0]["parallel"]:
+        yield from native_candidates(baseline)
+        return
     def variant(**changes):
         candidate = copy.deepcopy(baseline)
         serving = candidate["strategy"]["serving"]
@@ -60,7 +63,7 @@ def build(task_id, profile=PROFILE):
         initialize(root, task_id, "mlsys", simulator_profile=profile)
         lab = Lab(root, readonly=True)
         settings = lab.config["simulator_service"]
-        client = SimulatorInProcessClient()
+        client = client_for(settings, lab.config["run_timeout_s"])
         objective = lab.task["objective"]
         performance_only = {"passes_floor": True}  # quality is not evaluated in the exercise profile
         rows = []

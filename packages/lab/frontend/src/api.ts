@@ -210,6 +210,8 @@ export function label(key: string) {
     'deployments.context_tokens': 'Context length',
     'deployments.parallel.kind': 'Parallelism',
     'deployments.parallel.degree': 'Parallel degree',
+    'deployments.parallel.tp': 'Tensor parallelism (TP)',
+    'deployments.parallel.pp': 'Pipeline parallelism (PP)',
     'deployments.replicas': 'Replicas',
     'deployments.devices': 'Device placement',
     'scheduling.priority': 'Scheduling priority',

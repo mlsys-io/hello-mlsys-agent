@@ -98,6 +98,64 @@ unlocks and conclusions, and denies edits to frozen evidence. The first launch a
 The slow flywheel defaults to the hardware stand-in (`--hardware standin`), which creates four kinds of gap by
 fixed rules, so comparing simulation with measurement can be practised before real sandboxes are connected.
 
+### Single-node TP and PP
+
+In the monorepo, install the simulator and start a **new course directory**. Existing courses keep their original profile.
+
+```bash
+uv sync --all-packages --extra web --extra agent --extra simulator --locked
+uv run --no-sync mlab web workspaces/w7900d --simulator mlsys --simulator-profile native-w7900d-v1
+```
+
+For a terminal workspace, use `mlab init workspaces/tp-pp --task 9.2 --simulator-profile native-w7900d-v1`.
+The editor and Agent can vary tensor parallelism (TP), pipeline parallelism (PP) and replicas independently.
+The editor fills unused slots in device order and preserves the order of selected devices. Every deployment
+needs exactly `replicas × tp × pp` exclusive GPUs in replica, stage, then tensor rank order. TP can be 1, 2,
+4 or 8. PP and replicas are positive integers subject to the eight-GPU limit across pools.
+
+For example, this runs two replicas with two stages each and two tensor ranks per stage. The first
+replica uses `gpu0, gpu1` for its first stage and `gpu2, gpu3` for its second.
+
+```bash
+uv run --no-sync python -m mlab.service design <<'JSON'
+{
+  "task": "9.2", "profile": "native-w7900d-v1", "capacity": false,
+  "overrides": {
+    "deployments[0].parallel.tp": 2, "deployments[0].parallel.pp": 2,
+    "deployments[0].replicas": 2,
+    "deployments[0].devices": ["gpu0", "gpu1", "gpu2", "gpu3", "gpu4", "gpu5", "gpu6", "gpu7"]
+  }
+}
+JSON
+```
+
+The same profile works with `mlab.jobs templates` and `evaluate` via `python -m mlab.jobs`.
+Start from `baseline`, `tp2`, `pp2`, `tp2_pp2` or, for 9.2, `tp8`.
+The deployment stores `"parallel": {"tp": 2, "pp": 2}`. In an Explore draft, use indexed fields such as
+`deployments.0.parallel.tp` and pass `deployments.0.devices` as a JSON array encoded as text.
+
+This profile uses the simulator's Agent API v2. By default Lab calls the installed simulator in-process.
+To run Lab and the simulator in separate environments, start the updated loopback service in one terminal
+and point a new course at it from another. The Lab environment then needs no simulator installation.
+
+```bash
+# Simulator terminal
+uv run --no-sync mlsys-sim-agent --port 8877
+# Lab terminal
+uv run --no-sync mlab web workspaces/w7900d-http --simulator mlsys --simulator-profile native-w7900d-v1 --simulator-url http://127.0.0.1:8877
+```
+
+Lab checks `/v2/catalog` before accepting a course and sends the experiment hash with each `/v2/simulate`
+request. An older v1-only server must be updated to use this profile. The suffix in `native-w7900d-v1`
+identifies the exercise profile revision. Both transports use `mlab.simulator.v2` for this profile.
+It uses the W7900D communication fits from [simulator PR #14](https://github.com/mlsys-io/hello-mlsys-agent/pull/14).
+Task 9.2 runs Qwen3-4B BF16. Task 9.3 uses the short dependency trace and adds a Qwen3-0.6B worker pool,
+an extrapolation. Concurrency is per replica and the explicit KV budget is per GPU (8 GiB by default).
+The batch and pipeline transport limits are 40,960 tokens. PP uses native P2P transport with at most
+eight requests per microbatch. End-to-end speed and quality are unverified. The profile supports simulation
+only. The single-GPU sandbox and task 9.1 are unavailable with it.
+The `protocol-v1.*` profiles keep their original HTTP v1 contract and single-GPU replicas.
+
 ### GPU sandboxes
 
 `mlab init --hardware remote --hardware-url https://sandbox.example/` sends each approved measurement run to a

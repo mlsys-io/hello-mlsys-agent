@@ -311,7 +311,7 @@ class LabTools:
                                              "controlled_variants": "Use variants=[{template_id: an example ID, id: a new configuration ID, changes: [{field: a task parameter path, value: the new value as text}]}]. Deployment paths include an index, e.g. deployments.0.weight_precision. When the task offers deployments.0.parallel.tp and deployments.0.parallel.pp, set deployments.0.devices to an ordered JSON array of replicas × TP × PP GPU IDs.",
                                              "custom_settings": "Copy complete candidate objects from templates into draft_json. Retain schema, id, infra, rationale and strategy. Use valid JSON; no comments or trailing commas.",
                                              "workloads": ["development", *result["overview"]["holdouts"]],
-                                             "note": ("Local simulation only. Use simulate on request. The sandbox cannot measure these layouts."
+                                             "note": ("Simulation only. Use simulate on request. The sandbox cannot measure these layouts."
                                                       if result.get("simulation_only") else
                                                       "The draft remains editable. Use simulate on request; measure opens an in-chat confirmation. No CLI or file discovery is needed.")},
                               **{key: value for key, value in result.items() if key not in {"task", "templates"}}}

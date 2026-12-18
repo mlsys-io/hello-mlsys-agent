@@ -16,6 +16,7 @@ from .schema import SimulationError
 
 
 SCHEMA = "mlab.simulator.v1"
+PARALLEL_SCHEMA = "mlab.simulator.v2"
 MAX_REQUESTS = 10_000
 _SHA = re.compile(r"sha256:[0-9a-f]{64}\Z")
 _SERVING_DEFAULTS = {
@@ -120,7 +121,15 @@ def _infra(value: Any, check: _Check, path: str) -> list[str]:
     return devices
 
 
-def _strategy(value: Any, check: _Check, path: str) -> dict[str, dict]:
+def replica_width(deployment: dict) -> int:
+    """Number of consecutive ranks per replica in a validated v1 or v2 deployment."""
+    parallel = deployment.get("parallel", {})
+    if "tp" in parallel:
+        return parallel["tp"] * parallel["pp"]
+    return parallel.get("degree", 1)
+
+
+def _strategy(value: Any, check: _Check, path: str, schema: str) -> dict[str, dict]:
     value = check.object(value, path, {"deployments"}, {"serving", "cache", "scheduling", "speculative"})
     models = {}
     for index, deployment in enumerate(check.array(value["deployments"], path + ".deployments", 1)):
@@ -137,13 +146,20 @@ def _strategy(value: Any, check: _Check, path: str) -> dict[str, dict]:
         devices = check.strings(deployment["devices"], where + ".devices", 1)
         check.unique(devices, where + ".devices")
         replicas = check.integer(deployment.get("replicas", 1), where + ".replicas", 1)
-        parallel = check.object(deployment.get("parallel", {}), where + ".parallel", set(), {"kind", "degree"})
-        kind = check.enum(parallel.get("kind", "none"), where + ".parallel.kind", {"none", "tp", "pp"})
-        degree = check.integer(parallel.get("degree", 1), where + ".parallel.degree", 1)
-        if kind == "none" and degree != 1:
-            check.fail(where + ".parallel.degree", "none parallelism requires degree 1")
-        if len(devices) != replicas * degree:
-            check.fail(where + ".devices", "must contain replicas * degree devices in replica/rank order")
+        if schema == PARALLEL_SCHEMA:
+            parallel = check.object(deployment.get("parallel"), where + ".parallel", {"tp", "pp"})
+            for axis in ("tp", "pp"):
+                check.integer(parallel[axis], where + ".parallel." + axis, 1, 8)
+        else:
+            parallel = check.object(deployment.get("parallel", {}), where + ".parallel", set(), {"kind", "degree"})
+            kind = check.enum(parallel.get("kind", "none"), where + ".parallel.kind", {"none", "tp", "pp"})
+            degree = check.integer(parallel.get("degree", 1), where + ".parallel.degree", 1)
+            if kind == "none" and degree != 1:
+                check.fail(where + ".parallel.degree", "none parallelism requires degree 1")
+        if len(devices) != replicas * replica_width(deployment):
+            message = ("must contain replicas * tp * pp devices in replica/stage/rank order"
+                       if schema == PARALLEL_SCHEMA else "must contain replicas * degree devices in replica/rank order")
+            check.fail(where + ".devices", message)
     serving = check.object(value.get("serving", {}), path + ".serving", set(), set(_SERVING_DEFAULTS))
     for name, default in _SERVING_DEFAULTS.items():
         item = serving.get(name, default)
@@ -173,7 +189,7 @@ def _strategy(value: Any, check: _Check, path: str) -> dict[str, dict]:
 
 
 def validate_agent_request(payload: Any) -> dict:
-    """Validate the v1 JSON shape/references without resolving or changing IDs.
+    """Validate a versioned JSON request without resolving or changing IDs.
 
     Optional fields retain their original omission.  Defaults are interpreted
     for cross-field checks only; no client body is reserialized or normalized.
@@ -182,14 +198,18 @@ def validate_agent_request(payload: Any) -> dict:
     check = _Check("INVALID_AGENT_REQUEST")
     required = {"schema", "client_request_id", "catalog_version", "task", "candidate_id", "workload",
                 "infra", "strategy", "evaluation", "execution"}
+    if isinstance(payload, dict) and payload.get("schema") == PARALLEL_SCHEMA:
+        required.add("experiment_sha256")
     value = check.object(payload, "request", required)
-    check.enum(value["schema"], "schema", {SCHEMA})
+    schema = check.enum(value["schema"], "schema", {SCHEMA, PARALLEL_SCHEMA})
+    if schema == PARALLEL_SCHEMA:
+        check.sha(value["experiment_sha256"], "experiment_sha256")
     for name in ("client_request_id", "catalog_version"):
         check.string(value[name], name, nonempty=True)
     for name in ("task", "candidate_id"):
         check.string(value[name], name)
     devices = _infra(value["infra"], check, "infra")
-    models = _strategy(value["strategy"], check, "strategy")
+    models = _strategy(value["strategy"], check, "strategy", schema)
     used: set[str] = set()
     for name, deployment in models.items():
         placement = set(deployment["devices"])
@@ -297,7 +317,8 @@ def _normalized_strategy(value: dict) -> dict:
     for deployment in result["deployments"]:
         deployment.setdefault("kv_precision", "BF16")
         deployment.setdefault("replicas", 1)
-        deployment["parallel"] = {"kind": "none", "degree": 1, **deployment.get("parallel", {})}
+        if "tp" not in deployment.get("parallel", {}):
+            deployment["parallel"] = {"kind": "none", "degree": 1, **deployment.get("parallel", {})}
     return result
 
 
@@ -438,7 +459,7 @@ def validate_agent_response(request_bytes: bytes, response: Any) -> None:
         "schema", "client_request_id", "input_sha256", "status", "failure_class", "error",
         "evidence_level", "backend", "catalog_version", "model_revisions", "calibration",
         "effective_config", "requests", "per_device", "unsupported_fields", "logs"}, {"energy"})
-    check.enum(response["schema"], "schema", {SCHEMA})
+    check.enum(response["schema"], "schema", {request["schema"]})
     check.sha(response["input_sha256"], "input_sha256")
     for name in ("client_request_id", "catalog_version"):
         check.string(response[name], name, nonempty=True)
@@ -483,7 +504,7 @@ def validate_agent_response(request_bytes: bytes, response: Any) -> None:
     if response["effective_config"] is not None:
         effective = check.object(response["effective_config"], "effective_config", {"infra", "strategy"})
         _infra(effective["infra"], check, "effective_config.infra")
-        _strategy(effective["strategy"], check, "effective_config.strategy")
+        _strategy(effective["strategy"], check, "effective_config.strategy", request["schema"])
         if (effective["infra"] != request["infra"]
                 or _normalized_strategy(effective["strategy"]) != _normalized_strategy(request["strategy"])):
             check.fail("effective_config", "must not silently change the selected configuration")
@@ -543,7 +564,7 @@ def validate_agent_response(request_bytes: bytes, response: Any) -> None:
         if row["status"] == "completed":
             model = source.get("target_model") or next(iter(deployments))
             deployment = deployments[model]
-            degree = deployment.get("parallel", {}).get("degree", 1)
+            degree = replica_width(deployment)
             replica = row["replica_index"]
             start = replica * degree
             if (row["deployment_model"] != model or replica >= deployment.get("replicas", 1)

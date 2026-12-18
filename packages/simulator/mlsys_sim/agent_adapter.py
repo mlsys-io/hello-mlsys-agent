@@ -9,7 +9,8 @@ import sys
 from .layout import replica_experiment
 from .agent_catalog import (MAX_REPLICAS_PER_DEPLOYMENT, get_agent_catalog,
                             resolve_agent_device, resolve_agent_model, validate_agent_catalog_version)
-from .agent_contract import validate_agent_request
+from . import agent_parallel
+from .agent_contract import PARALLEL_SCHEMA, replica_width, validate_agent_request
 from .dag import simulate_dag
 from .engine import simulate
 from .memory import MemoryPlanner
@@ -68,14 +69,22 @@ def _serving(request: dict) -> dict:
 
 
 def _device_map(request: dict) -> dict:
+    if request["schema"] == PARALLEL_SCHEMA:
+        available = agent_parallel.devices()
+        return {name: available[name] for deployment in request["strategy"]["deployments"]
+                for name in deployment["devices"]}
     return {device["id"]: resolve_agent_device(device["hardware"], device["id"], request["catalog_version"])
             for node in request["infra"]["nodes"] for device in node["devices"]}
 
 
 def validate_agent_support(request: dict) -> None:
     """Reject unconfirmed identities and unsupported policies without fallback."""
-    validate_agent_catalog_version(request["catalog_version"])
-    _device_map(request)
+    v2 = request["schema"] == PARALLEL_SCHEMA
+    if v2:
+        agent_parallel.validate_support(request, _serving(request))
+    else:
+        validate_agent_catalog_version(request["catalog_version"])
+        _device_map(request)
     if request["execution"]["max_simulated_ms"] > MAX_AGENT_SIMULATED_MS:
         _invalid("execution.max_simulated_ms", f"service limit is {MAX_AGENT_SIMULATED_MS}")
     if request["evaluation"]["timeout_s"] > MAX_AGENT_WALL_S:
@@ -100,10 +109,11 @@ def validate_agent_support(request: dict) -> None:
     for deployment in strategy["deployments"]:
         resolve_agent_model(deployment["model"], deployment["weight_precision"],
                             deployment.get("kv_precision", "BF16"), deployment["context_tokens"])
-        parallel = {"kind": "none", "degree": 1, **deployment.get("parallel", {})}
-        if parallel["kind"] not in {"none", "tp"} or parallel["degree"] != 1:
-            _invalid("strategy.deployments[].parallel", "no confirmed inter-device topology in this catalog",
-                     "UNCONFIRMED_TOPOLOGY")
+        if not v2:
+            parallel = {"kind": "none", "degree": 1, **deployment.get("parallel", {})}
+            if parallel["kind"] not in {"none", "tp"} or parallel["degree"] != 1:
+                _invalid("strategy.deployments[].parallel", "no confirmed inter-device topology in this catalog",
+                         "UNCONFIRMED_TOPOLOGY")
         if deployment.get("replicas", 1) > MAX_REPLICAS_PER_DEPLOYMENT:
             _invalid("strategy.deployments[].replicas", "replica count exceeds catalog limit")
     if request["workload"]["mode"] == "sequential" and len(strategy["deployments"]) != 1:
@@ -112,6 +122,8 @@ def validate_agent_support(request: dict) -> None:
 
 def _pool(request: dict, deployment: dict, devices: dict) -> Experiment:
     serving = _serving(request)
+    if request["schema"] == PARALLEL_SCHEMA:
+        return agent_parallel.make_pool(request, deployment, serving, MAX_AGENT_EVENTS)
     model = resolve_agent_model(deployment["model"], deployment["weight_precision"],
                                 deployment.get("kv_precision", "BF16"), deployment["context_tokens"])
     chosen = tuple(devices[name] for name in deployment["devices"])
@@ -175,7 +187,9 @@ def _execute(request: dict, pools: dict[str, Experiment]) -> tuple[list, list, d
         outcome = simulate_sequential(experiment, tuple(_request(row, 0) for row in sources))
         run = outcome["run"]
         return run.requests, run.result["memory"], outcome["first_compute_start_ms"], outcome["elapsed_ms"], outcome["stop_reason"]
-    if mode == "open_loop" and len(pools) == 1:
+    # v2 uses the DAG ledger for both modes so PP stages and first compute starts are observable.
+    v2 = request["schema"] == PARALLEL_SCHEMA
+    if mode == "open_loop" and len(pools) == 1 and not v2:
         experiment = next(iter(pools.values()))
         run = simulate(replace(experiment, workload=tuple(_request(row, row["arrival_ms"]) for row in sources)))
         return run.requests, run.result["memory"], _starts(run.events), run.result["simulated_ms"], run.result.get("error_code")
@@ -190,7 +204,9 @@ def _execute(request: dict, pools: dict[str, Experiment]) -> tuple[list, list, d
         "pools": [{"model_id": model, "experiment": experiment_dict(exp)} for model, exp in pools.items()],
         "trace_source": request["workload"]["source_sha256"],
         "execution": {"seed": request["execution"]["seed"], "max_events": MAX_AGENT_EVENTS,
-                      "max_simulated_ms": request["execution"]["max_simulated_ms"], "detailed_events": True}})
+                      "max_simulated_ms": request["execution"]["max_simulated_ms"], "detailed_events": not v2}})
+    if v2:
+        agent_parallel.check_layout(request, result["devices"])
     starts = {row["request_id"]: row["first_compute_start_ms"] for row in result["nodes"]
               if row["first_compute_start_ms"] is not None}
     return result["nodes"], result["devices"], starts, result["elapsed_ms"], result["error_code"]
@@ -220,10 +236,11 @@ def _record(source: dict, raw: dict | None, request: dict, started: dict, elapse
     if status is None:
         status = "timed_out" if "TIME_LIMIT" in reason else "truncated" if count else "failed"
     owner = raw.get("replica_index", 0 if deployment.get("replicas", 1) == 1 else None)
+    width = replica_width(deployment)
     record.update(status=status, ready_ms=raw["arrival_ms"], first_token_ms=raw["first_token_ms"],
         finished_ms=raw["completion_ms"] if raw["completion_ms"] is not None else elapsed,
         output_tokens=count, started_ms=started.get(name), replica_index=owner,
-        device_ids=[deployment["devices"][owner]] if owner is not None else [],
+        device_ids=deployment["devices"][owner * width:(owner + 1) * width] if owner is not None else [],
         failure_code=None if status == "completed" else reason)
     return record
 
@@ -289,7 +306,10 @@ def simulate_agent_request(raw: bytes) -> dict:
     request = decode_agent_request(raw)
     validate_agent_support(request)
     devices = _device_map(request)
-    logs = [f"runtime_policy={RUNTIME_POLICY}; max_batch_tokens={BATCH_TOKEN_BUDGET}; "
+    v2 = request["schema"] == PARALLEL_SCHEMA
+    policy = agent_parallel.CATALOG if v2 else RUNTIME_POLICY
+    budget = agent_parallel.MAX_CONTEXT_TOKENS if v2 else BATCH_TOKEN_BUDGET
+    logs = [f"runtime_policy={policy}; max_batch_tokens={budget}; "
             "max_concurrency is a per-replica active admission limit; preemption=none",
             "duration_s is client metric metadata; simulated deadline and worker wall timeout are distinct",
             "model/hardware are catalog-declared analytical inputs, not GPU measurements"]
@@ -328,21 +348,36 @@ def simulate_agent_request(raw: bytes) -> dict:
             unsupported["per_device." + field] = "Deployment initialization failed before an allocation ledger existed."
     if any(row["status"] == "completed" and row["started_ms"] is None for row in rows):
         unsupported["requests.started_ms"] = "No observed first compute start for this record."
+    if v2:
+        logs.append(f"W7900D experiment {request['experiment_sha256']}")
+        unsupported["energy"] = "No power model is supplied for this multi-GPU profile."
     for model, exp in pools.items():
+        if v2:
+            logs.append(f"{model}: tp={exp.strategy.tensor_parallel_size}, pp={exp.strategy.pipeline_parallel_size}, "
+                        f"kv_pool_reserved_bytes_per_rank={exp.strategy.memory.kv_pool_bytes}")
+            continue
         logs.append(f"{model}: kv_pool_reserved_bytes_per_rank={exp.strategy.memory.kv_pool_bytes}; "
                     "auto KV, when selected, reserves fixed costs and worst iteration Workspace before allocating whole KV blocks")
-    return {"schema": PROTOCOL, "client_request_id": request["client_request_id"],
+    deployments = request["strategy"]["deployments"]
+    if v2:
+        revisions = {d["model"]: agent_parallel.model(d["model"]).revision for d in deployments}
+        calibration = agent_parallel.calibration("qwen3-0.6b" in revisions)
+    else:
+        revisions = {d["model"]: resolve_agent_model(d["model"], d["weight_precision"],
+                     d.get("kv_precision", "BF16"), d["context_tokens"]).revision for d in deployments}
+        calibration = get_agent_catalog()["calibration"]
+    response = {"schema": request["schema"], "client_request_id": request["client_request_id"],
         "input_sha256": "sha256:" + hashlib.sha256(raw).hexdigest(), "status": status,
         "failure_class": None if status == "succeeded" else "modeled_oom" if initial_error else "simulation_limit" if timeout else "request_failure",
         "error": None if status == "succeeded" else {"code": code, "message": str(initial_error) if initial_error else "One or more offered requests did not complete", "field": None},
         "evidence_level": "simulated", "backend": {"name": "mlsys-simulator", "version": __version__},
         "catalog_version": request["catalog_version"],
-        "model_revisions": {deployment["model"]: resolve_agent_model(deployment["model"], deployment["weight_precision"],
-            deployment.get("kv_precision", "BF16"), deployment["context_tokens"]).revision for deployment in request["strategy"]["deployments"]},
-        "calibration": get_agent_catalog()["calibration"],
+        "model_revisions": revisions, "calibration": calibration,
         "effective_config": {"infra": request["infra"], "strategy": request["strategy"]},
-        "requests": rows, "per_device": per_device, "unsupported_fields": unsupported, "logs": logs,
-        "energy": _energy(request, pools, status, rows)}
+        "requests": rows, "per_device": per_device, "unsupported_fields": unsupported, "logs": logs}
+    if not v2:
+        response["energy"] = _energy(request, pools, status, rows)
+    return response
 
 
 def main() -> int:

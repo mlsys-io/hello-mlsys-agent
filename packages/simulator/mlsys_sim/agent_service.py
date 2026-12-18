@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from .agent_adapter import MAX_AGENT_BODY_BYTES, MAX_AGENT_WALL_S
 from .agent_catalog import get_agent_catalog
-from .agent_contract import validate_agent_response
+from .agent_contract import PARALLEL_SCHEMA, SCHEMA, validate_agent_response
 from .schema import SimulationError
 from .web import WebHandler, WebServer
 
@@ -87,16 +87,20 @@ def _simulation_error(error: SimulationError) -> dict:
 
 
 def handle_agent_request(raw: bytes,
-                         runner: Callable[[bytes, float], dict] = run_agent_isolated) -> tuple[int, dict]:
+                         runner: Callable[[bytes, float], dict] = run_agent_isolated, *,
+                         protocol: str | None = None) -> tuple[int, dict]:
     """Run one Agent request without HTTP and return ``(status, JSON body)``.
 
-    This is the transport-independent core of ``POST /v1/simulate``. In-process
+    This is the transport-independent core of the versioned simulate endpoints. In-process
     clients get exactly the status and body the loopback service would send.
+    Without a route, dispatch using the validated request schema.
     """
     from .agent_adapter import decode_agent_request, validate_agent_support
 
     try:
         request = decode_agent_request(raw)
+        if protocol is not None and request["schema"] != protocol:
+            raise SimulationError("INVALID_AGENT_REQUEST", "schema: wrong protocol for this endpoint")
         validate_agent_support(request)
         packet = runner(raw, request["evaluation"]["timeout_s"])
         if packet.get("ok") is True:
@@ -113,10 +117,16 @@ def handle_agent_request(raw: bytes,
         return _status_for_error(detail["code"]), {"error": detail}
 
 
-def get_agent_service_catalog() -> dict:
-    catalog = get_agent_catalog()
+def get_agent_service_catalog(*, protocol: str = SCHEMA) -> dict:
+    if protocol == PARALLEL_SCHEMA:
+        from .agent_parallel import get_parallel_catalog
+        catalog, prefix = get_parallel_catalog(), "/v2"
+    elif protocol == SCHEMA:
+        catalog, prefix = get_agent_catalog(), "/v1"
+    else:
+        raise ValueError("Unknown Agent protocol")
     catalog["http"] = {
-        "simulate_path": "/v1/simulate", "catalog_path": "/v1/catalog",
+        "simulate_path": prefix + "/simulate", "catalog_path": prefix + "/catalog",
         "max_body_bytes": MAX_AGENT_BODY_BYTES, "max_wall_timeout_s": MAX_AGENT_WALL_S,
         "max_concurrent_runs": 1, "bind": "127.0.0.1",
         "authentication": "none; loopback-only",
@@ -160,15 +170,20 @@ class AgentHandler(WebHandler):
         if not self._local():
             return
         parsed = urlsplit(self.path)
-        if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment or parsed.path != "/v1/catalog":
+        if (parsed.scheme or parsed.netloc or parsed.query or parsed.fragment
+                or parsed.path not in {"/v1/catalog", "/v2/catalog"}):
             self._error(404, "NOT_FOUND", "Unknown Agent endpoint")
             return
-        self._json(200, get_agent_service_catalog())
+        protocol = PARALLEL_SCHEMA if parsed.path == "/v2/catalog" else SCHEMA
+        try:
+            self._json(200, get_agent_service_catalog(protocol=protocol))
+        except SimulationError as error:
+            self._error(_status_for_error(error.code), error.code, str(error))
 
     def do_POST(self) -> None:
         if not self._local():
             return
-        if self.path != "/v1/simulate":
+        if self.path not in {"/v1/simulate", "/v2/simulate"}:
             self._error(404, "NOT_FOUND", "Unknown Agent endpoint")
             return
         lengths = self.headers.get_all("Content-Length", [])
@@ -197,7 +212,8 @@ class AgentHandler(WebHandler):
             if len(raw) != length:
                 self._error(400, "INVALID_AGENT_BODY", "Incomplete request body", "body")
                 return
-            status, body = handle_agent_request(raw, self.server.agent_runner)
+            protocol = PARALLEL_SCHEMA if self.path == "/v2/simulate" else SCHEMA
+            status, body = handle_agent_request(raw, self.server.agent_runner, protocol=protocol)
             if status == 200:
                 self._json(200, body)
             else:
@@ -232,7 +248,8 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError) as error:
         parser.error(str(error))
     print(f"MLSys Agent: http://127.0.0.1:{server.server_port}/v1/simulate", flush=True)
-    print("GET /v1/catalog for explicit identities and limits. Analytical CPU simulation only. Ctrl+C to stop.",
+    print("GET /v1/catalog for course profiles. For W7900D TP/PP use GET /v2/catalog and POST /v2/simulate. "
+          "Analytical CPU simulation only. Ctrl+C to stop.",
           flush=True)
     try:
         server.serve_forever()

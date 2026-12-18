@@ -34,6 +34,6 @@ def check_capabilities(capabilities, strategy, mode=None):
     unsupported = active_mechanisms(strategy, mode) - set(capabilities.mechanisms)
     hint = ""
     if capabilities.backend == "mlsys" and unsupported & {"tensor_parallel", "pipeline_parallel"}:
-        hint = ". For local TP and PP, start a new 9.2 or 9.3 workspace with --simulator-profile native-w7900d-v1."
+        hint = ". For TP and PP, start a new 9.2 or 9.3 workspace with --simulator-profile native-w7900d-v1."
     require(not unsupported, "E_MECHANISM_UNSUPPORTED",
             capabilities.backend + " does not support: " + ", ".join(sorted(unsupported)) + hint)

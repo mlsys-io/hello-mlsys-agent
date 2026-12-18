@@ -23,9 +23,10 @@ class Course:
         if path.exists():
             return load(path)
         if simulator_profile == native.PROFILE:
-            require(simulator == "mlsys" and simulator_url is None and hardware != "remote", "E_SCHEMA",
-                    f"{native.PROFILE} requires the local mlsys simulator", 2)
-            native.experiment()
+            from ..backends.simulator_profiles import parallel_catalog
+            require(simulator == "mlsys" and hardware != "remote", "E_SCHEMA",
+                    f"{native.PROFILE} requires the mlsys simulator", 2)
+            parallel_catalog(simulator_url)
         settings = {"schema": "mlab.v1", "simulator": simulator, "hardware": hardware, "provider": provider,
                     "simulator_profile": simulator_profile, "simulator_url": simulator_url}
         atomic(path, settings)
@@ -36,9 +37,9 @@ class Course:
 
     def tasks(self):
         """The tasks a session can start, with their titles."""
-        local = self.settings().get("simulator_profile") == native.PROFILE
+        parallel_profile = self.settings().get("simulator_profile") == native.PROFILE
         return [{"task": task, "title": load(ROOT / "tasks" / name / "task.yaml")["title"]}
-                for task, name in TASKS.items() if not local or task in native.TASKS]
+                for task, name in TASKS.items() if not parallel_profile or task in native.TASKS]
 
     def sessions(self):
         """Every session, oldest first: id (also its folder), task, number within the task, root and creation time."""

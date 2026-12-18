@@ -63,7 +63,7 @@ def build(task_id, profile=PROFILE):
         initialize(root, task_id, "mlsys", simulator_profile=profile)
         lab = Lab(root, readonly=True)
         settings = lab.config["simulator_service"]
-        client = client_for(settings["base_url"], lab.config["run_timeout_s"])
+        client = client_for(settings, lab.config["run_timeout_s"])
         objective = lab.task["objective"]
         performance_only = {"passes_floor": True}  # quality is not evaluated in the exercise profile
         rows = []

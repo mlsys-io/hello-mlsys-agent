@@ -66,14 +66,14 @@ class LocalBackend:
         if self.name == "mlsys":
             from . import native_parallel as native
             path = self.workspace / ".mlab/config.json"
-            local = path.is_file() and load(path).get("simulator_profile") == native.PROFILE
+            parallel_profile = path.is_file() and load(path).get("simulator_profile") == native.PROFILE
             mechanisms = ["continuous_batching", "chunked_prefill", "multi_replica", "kv_budget", "dag_arrival"]
-            if local:
+            if parallel_profile:
                 mechanisms += ["tensor_parallel", "pipeline_parallel"]
             return Capabilities(backend=self.name, version=BACKEND_VERSIONS[self.name], role="simulator", evidence_level="simulated",
-                tasks=list(native.TASKS) if local else ["9.1", "9.2", "9.3"], mechanisms=mechanisms,
+                tasks=list(native.TASKS) if parallel_profile else ["9.1", "9.2", "9.3"], mechanisms=mechanisms,
                 metrics=["ttft_ms", "tpot_ms", "e2e_ms", "completion_rate", "throughput_tok_s", "goodput_tok_s", "decode_tok_s", "vram_peak_gib", "kv_peak_gib", "makespan_s"],
-                notes=[native.NOTICE if local else "Agent API v1 supports replicas only. Use native-w7900d-v1 locally for TP and PP.",
+                notes=[native.NOTICE if parallel_profile else "Agent API v1 supports replicas only. Use native-w7900d-v1 for TP and PP.",
                        "Independent service time and critical path time are unavailable."])
         if self.name == "remote":
             return Capabilities(backend=self.name, version=BACKEND_VERSIONS[self.name], role="hardware", evidence_level="measured",
@@ -95,7 +95,7 @@ class LocalBackend:
         from .capabilities import check_capabilities
         spec = dump(RunSpec.model_validate(spec))
         require(self.name == "mlsys" or "tp" not in spec["strategy"]["deployments"][0]["parallel"],
-                "E_MECHANISM_UNSUPPORTED", "Native W7900D strategies require the local simulator")
+                "E_MECHANISM_UNSUPPORTED", "Native W7900D strategies require the v2 simulator")
         check_capabilities(self.capabilities(None), spec["strategy"], spec["workload"]["mode"])
         if self.name == "mlsys":
             from .simulator_backend import request_bytes
@@ -397,9 +397,9 @@ def finalize(root, run_id, status, failure, rows, extra, logs, provenance, *, ex
         source = run["backend"]
         backend = {"name": source, "version": BACKEND_VERSIONS[source], "service_source": source, "model": str(provenance.get("model", source))}
         if external:
-            from .native_parallel import PROFILE
+            from .simulator_http import INPROCESS
             backend.update(external["backend"], adapter_version=BACKEND_VERSIONS[source],
-                           service_source="native" if provenance.get("endpoint") == PROFILE else "http")
+                           service_source="inprocess" if provenance.get("endpoint") == INPROCESS else "http")
         result = dump(RunResult(run_id=run_id, task=spec["task"], candidate_id=spec["candidate_id"], spec_hash=run["spec_hash"],
                   backend=backend,
                   status=status, verdict=judgment, evidence_level=evidence or ("simulated" if source == "mlsys" else "mock"), failure_class=failure, constraints=constraints,

@@ -123,7 +123,11 @@ prefill_frozen = json.loads(gzip.decompress((prefill_root / "frozen/predictions.
 assert prefill_prediction.duration_ms == next(r["calibrated_ms"] for r in prefill_frozen["predictions"]
                                              if r["shape"] == "S=768")
 assert "torch" not in sys.modules and "vllm" not in sys.modules
-from mlsys_sim.agent_service import run_agent_isolated
+from mlsys_sim.agent_contract import PARALLEL_SCHEMA
+from mlsys_sim.agent_service import get_agent_service_catalog, run_agent_isolated
+catalog = get_agent_service_catalog(protocol=PARALLEL_SCHEMA)
+assert catalog["support"]["tp_degrees"] == [1, 2, 4, 8]
+assert len(catalog["hardware"][0]["device_ids"]) == 8
 for task, count in (("9.2", 12), ("9.1", 6), ("9.3", 10)):
     body = Path("agent-inputs", "task-" + task + ".protocol.request.json").read_bytes()
     packet = run_agent_isolated(body, 30)
@@ -399,13 +403,15 @@ def verify(dist: Path) -> dict:
         for module in ("course_roofline", "workload", "load_sweep", "event_driver", "dag",
                        "constraints", "screening", "course_calibration", "load_validation",
                        "closed_loop_capture", "load_validation_report", "vllm_sla_worker",
-                       "web", "web_simulation", "agent_adapter", "agent_service",
+                       "web", "web_simulation", "agent_adapter", "agent_service", "agent_parallel",
                        "agent_contract", "agent_catalog", "sequential", "serialization",
                        "analytical_cost", "cost_calibration", "step_cost_calibration", "step_profile", "cost_cli", "cost_report",
                        "runtime_cost", "runtime_cost_capture"):
             assert f"mlsys_sim/{module}.py" in names
         for asset in ("index.html", "style.css", "app.js"):
             assert f"mlsys_sim/web_assets/{asset}" in names, f"Wheel missing Web UI asset {asset}"
+        for asset in ("tp8-experiment.json", "model-qwen3-4b.json", "hardware/w7900d-world-size.json"):
+            assert f"mlsys_sim/agent_w7900d/{asset}" in names, f"Wheel missing Agent v2 input {asset}"
         assert not any(name.startswith(("tests/", "sample-runs/", "work/")) for name in names)
         assert archive.testzip() is None
     with tarfile.open(sdists[0]) as archive:

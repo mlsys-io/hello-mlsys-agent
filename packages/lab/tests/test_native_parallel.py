@@ -1,6 +1,7 @@
 """Agent placement, native simulator parity, and the boundaries of the HTTP and hardware paths."""
 
 import json
+import threading
 from dataclasses import replace
 
 import pytest
@@ -8,6 +9,11 @@ from mlab import jobs, service, service_gpu
 from mlab.backends import local, native_dag
 from mlab.backends import native_parallel as native
 from mlab.backends.simulator_backend import request_bytes
+from mlab.backends.simulator_http import (
+    SimulatorAPIError,
+    SimulatorHTTPClient,
+    SimulatorInProcessClient,
+)
 from mlab.backends.simulator_profiles import service_settings
 from mlab.contracts import Candidate
 from mlab.contracts.simulator import RunRequest, check_exchange
@@ -30,9 +36,45 @@ def payload(lab, candidate):
     return request_bytes(lab.root, spec, "test", lab.config["simulator_service"])
 
 
-def test_agent_draft_to_worker_preserves_replica_stage_and_rank_order(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def endpoint():
+    from mlsys_sim.agent_service import create_agent_server
+
+    with create_agent_server(0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("task,name", [("9.2", "tp8"), ("9.2", "tp2_pp2"), ("9.3", "tp2_pp2")])
+def test_http_inprocess_and_raw_job_agree(endpoint, task, name):
+    with jobs._exercise(task, native.PROFILE) as lab:
+        raw = payload(lab, example(lab, name))
+    local_client = SimulatorInProcessClient(protocol=native.SCHEMA)
+    http_client = SimulatorHTTPClient(endpoint, protocol=native.SCHEMA)
+    assert http_client.catalog() == local_client.catalog()
+    actual = http_client.simulate(raw)
+    assert actual["result"]["status"] == "succeeded"
+    assert actual["result"] == local_client.simulate(raw)["result"]
+    job = jobs.simulate({"requests": [raw.decode()]})["results"][0]
+    assert job["status"] == 200
+    assert json.loads(job["response"]) == json.loads(actual["response_bytes"])
+
+
+@pytest.mark.parametrize("http", [False, True])
+def test_agent_draft_to_worker_preserves_replica_stage_and_rank_order(tmp_path, monkeypatch, endpoint, http):
+    if http:
+        monkeypatch.setattr("mlab.backends.simulator_http.inprocess_available", lambda: False)
     course = Course(tmp_path)
-    course.ensure("mlsys", simulator_profile=native.PROFILE)
+    course.ensure(
+        "mlsys",
+        simulator_profile=native.PROFILE,
+        simulator_url=endpoint if http else None,
+    )
     assert [task["task"] for task in course.tasks()] == ["9.2", "9.3"]
     root = tmp_path / course.create("9.2")
     draft = lab_tools.example_draft(
@@ -58,14 +100,20 @@ def test_agent_draft_to_worker_preserves_replica_stage_and_rank_order(tmp_path, 
     experiment = exploration.action(root, "create", draft)
     monkeypatch.setattr(local, "launch", lambda *args: 123456789)
     exploration.action(
-        root, "simulate", {"workflow": experiment["id"], "revision": experiment["revision"], "confirm": True}
+        root,
+        "simulate",
+        {
+            "workflow": experiment["id"],
+            "revision": experiment["revision"],
+            "confirm": True,
+        },
     )
     work(root, "sim_0001")
     lab = Lab(root)
     try:
         result, spec = lab.result("sim_0001")
         assert result["status"] == "succeeded"
-        assert result["backend"]["service_source"] == "native"
+        assert result["backend"]["service_source"] == ("http" if http else "inprocess")
         assert result["evidence_level"] == "simulated"
         assert result["metrics"]["critical_path_s"] is None
         assert {d["device_id"] for d in result["metrics"]["per_device"]} == set(ORDER)
@@ -73,6 +121,8 @@ def test_agent_draft_to_worker_preserves_replica_stage_and_rank_order(tmp_path, 
         folder = root / lab.store.get("run", "sim_0001")["folder"]
         manifest = load(folder / "manifest.json")
         assert manifest["effective_config"] == spec["strategy"]
+        assert manifest["provenance"]["protocol"] == native.SCHEMA
+        assert manifest["provenance"]["experiment_sha256"] == native.EXPERIMENT_SHA256
         assert manifest["provenance"]["input_sha256"] == hashed(folder / "simulator-request.json")
         rows = views.run_requests(lab, "sim_0001")["rows"]
         assert {r["replica_index"] for r in rows} == {0, 1}
@@ -87,19 +137,33 @@ def test_agent_draft_to_worker_preserves_replica_stage_and_rank_order(tmp_path, 
 
 
 @pytest.mark.parametrize(
-    "name,tp,pp", [("baseline", 1, 1), ("tp2", 2, 1), ("pp2", 1, 2), ("tp2_pp2", 2, 2), ("tp8", 8, 1)]
+    "name,tp,pp",
+    [
+        ("baseline", 1, 1),
+        ("tp2", 2, 1),
+        ("pp2", 1, 2),
+        ("tp2_pp2", 2, 2),
+        ("tp8", 8, 1),
+    ],
 )
 def test_open_loop_matches_native_simulate(name, tp, pp):
     import mlsys_sim as sim
+    from mlsys_sim import agent_parallel
 
     with jobs._exercise("9.2", native.PROFILE) as lab:
         raw = payload(lab, example(lab, name))
     request = native.NativeRequest.model_validate_json(raw)
-    pool = sim.experiment_from_dict(native.make_plan(request)["pools"][0]["experiment"])
-    assert (pool.strategy.tensor_parallel_size, pool.strategy.pipeline_parallel_size) == (tp, pp)
+    data = json.loads(raw)
+    pool = agent_parallel.make_pool(
+        data, data["strategy"]["deployments"][0], data["strategy"]["serving"], 1_000_000
+    )
+    assert (
+        pool.strategy.tensor_parallel_size,
+        pool.strategy.pipeline_parallel_size,
+    ) == (tp, pp)
     assert pool.strategy.pipeline_p2p == (pp > 1)
     assert len(pool.infra.devices) == tp * pp
-    assert pool.infra.communication_costs == native.experiment().infra.communication_costs
+    assert pool.infra.communication_costs == agent_parallel.experiment().infra.communication_costs
     assert {cost.world_size for cost in pool.infra.communication_costs if cost.primitive == "allreduce"} == {
         2,
         4,
@@ -115,7 +179,7 @@ def test_open_loop_matches_native_simulate(name, tp, pp):
         for r in request.workload.requests
     )
     expected = sim.simulate(replace(pool, workload=workload))
-    actual = native.NativeClient().simulate(raw)
+    actual = SimulatorInProcessClient(protocol=native.SCHEMA).simulate(raw)
     assert actual["result"]["status"] == "succeeded"
     observations = {r["request_id"]: r for r in actual["result"]["observations"]}
     for r in expected.requests:
@@ -136,7 +200,7 @@ def test_dag_dependencies_separate_pools_and_disclosed_extrapolation():
         candidate["strategy"]["deployments"][1]["devices"][0] = "gpu0"
         with pytest.raises(ValueError, match="exclusive"):
             lab.validate_candidate(candidate)
-    result = native.NativeClient().simulate(raw)["result"]
+    result = SimulatorInProcessClient(protocol=native.SCHEMA).simulate(raw)["result"]
     assert result["status"] == "succeeded"
     assert result["calibration"]["kind"] == "extrapolated"
     rows = {row["request_id"]: row for row in result["observations"]}
@@ -154,7 +218,7 @@ def test_dag_dependencies_separate_pools_and_disclosed_extrapolation():
 def test_time_limit_static_oom_and_changed_experiment_are_distinct():
     with jobs._exercise("9.2", native.PROFILE) as lab:
         raw = payload(lab, example(lab))
-    client = native.NativeClient()
+    client = SimulatorInProcessClient(protocol=native.SCHEMA)
     data = json.loads(raw)
     data["execution"]["max_simulated_ms"] = 0.1
     limited = client.simulate(json.dumps(data).encode())["result"]
@@ -165,15 +229,23 @@ def test_time_limit_static_oom_and_changed_experiment_are_distinct():
     data["strategy"]["serving"]["kv_budget_gib"] = 48
     failed = client.simulate(json.dumps(data).encode())["result"]
     assert failed["status"] == "failed" and failed["failure_class"] == "oom"
-    assert failed["metrics"]["vram_peak_gib"] is None and "per_device" in failed["unsupported_fields"]
+    assert (
+        failed["metrics"]["vram_peak_gib"] is None
+        and "per_device.physical_peak_bytes" in failed["unsupported_fields"]
+    )
     assert len(failed["observations"]) == 12
     data["experiment_sha256"] = "sha256:" + "0" * 64
-    with pytest.raises(LabError, match="experiment changed"):
+    with pytest.raises(SimulatorAPIError, match="experiment changed"):
         client.simulate(json.dumps(data).encode())
 
 
-def test_profile_is_opt_in_and_never_goes_to_http_or_a_gpu(tmp_path, monkeypatch):
-    with pytest.raises(LabError, match="local only"):
+def test_profile_requires_v2_and_never_goes_to_a_gpu(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        SimulatorHTTPClient,
+        "catalog",
+        lambda self: {"schema": "mlsys.agent.catalog.v1"},
+    )
+    with pytest.raises(LabError, match="/v2/catalog"):
         service_settings("http://127.0.0.1:8877", native.PROFILE)
     with pytest.raises(LabError, match="9.2 and 9.3"):
         initialize(tmp_path / "unsupported", "9.1", simulator_profile=native.PROFILE)
@@ -188,7 +260,11 @@ def test_profile_is_opt_in_and_never_goes_to_http_or_a_gpu(tmp_path, monkeypatch
         del data["experiment_sha256"]
         with pytest.raises(ValueError):
             RunRequest.model_validate(data)
-        for parallel in ({"tp": True, "pp": 2}, {"tp": 1}, {"tp": 2, "pp": 1, "degree": 2}):
+        for parallel in (
+            {"tp": True, "pp": 2},
+            {"tp": 1},
+            {"tp": 2, "pp": 1, "degree": 2},
+        ):
             candidate["strategy"]["deployments"][0]["parallel"] = parallel
             with pytest.raises(ValueError):
                 Candidate.model_validate(candidate)
@@ -196,28 +272,9 @@ def test_profile_is_opt_in_and_never_goes_to_http_or_a_gpu(tmp_path, monkeypatch
         assert "tensor_parallel" not in local.LocalBackend(lab.root, "mlsys").capabilities(None).mechanisms
         with pytest.raises(LabError, match=native.PROFILE):
             lab.validate_candidate(baseline)
-    monkeypatch.setattr(native, "ASSET", tmp_path / "missing.json")
-    with pytest.raises(LabError, match="monorepo"):
+    monkeypatch.setattr("mlab.backends.simulator_http.inprocess_available", lambda: False)
+    with pytest.raises(LabError, match="updated simulator"):
         service_settings(profile=native.PROFILE)
-
-
-def test_wrong_native_rank_order_cannot_be_reported_as_success(monkeypatch):
-    from mlab.backends.simulator_http import SimulatorProtocolError
-    from mlsys_sim import dag
-
-    with jobs._exercise("9.2", native.PROFILE) as lab:
-        raw = payload(lab, example(lab))
-
-    simulate = dag.simulate_dag
-
-    def bad_rank(plan):
-        report = simulate(plan)
-        report["devices"][0]["stage_index"] = 1
-        return report
-
-    monkeypatch.setattr(dag, "simulate_dag", bad_rank)
-    with pytest.raises(SimulatorProtocolError, match="rank placement"):
-        native.NativeClient().simulate(raw)
 
 
 def test_changed_holdout_is_validated_again_before_execution():
@@ -238,7 +295,11 @@ def test_changed_holdout_is_validated_again_before_execution():
         {"deployments.parallel.pp": 2, "deployments.devices": ["gpu0", "gpu0"]},
         {"deployments.parallel.pp": 2, "deployments.devices": ["gpu0", "gpu8"]},
         {"deployments.parallel.pp": 2, "deployments.devices": ORDER[:4]},
-        {"deployments.replicas": 2, "deployments.parallel.tp": 2, "deployments.devices": ORDER[:2]},
+        {
+            "deployments.replicas": 2,
+            "deployments.parallel.tp": 2,
+            "deployments.devices": ORDER[:2],
+        },
         {"serving.continuous_batching": False},
     ],
 )
@@ -266,7 +327,13 @@ def test_service_design_compose_capacity_and_legacy_preflight():
     assert [d["device_id"] for d in design["per_device"]] == ORDER[:4]
     with pytest.raises(service.ServiceError, match="tensor_parallel"):
         service.compose(
-            {"task": "9.2", "overrides": {"deployments.parallel.kind": "tp", "deployments.parallel.degree": 2}}
+            {
+                "task": "9.2",
+                "overrides": {
+                    "deployments.parallel.kind": "tp",
+                    "deployments.parallel.degree": 2,
+                },
+            }
         )
 
 
@@ -280,7 +347,13 @@ def test_chapter_dag_pp_is_optional_and_uses_complete_replica_groups():
     assert (first["pipeline_parallel_size"], first["replicas"]) == (2, 1)
     assert (second["pipeline_parallel_size"], second["replicas"]) == (1, 2)
     plan["nodes"] = [
-        {"node_id": m, "model_id": m, "input_tokens": 60, "output_tokens": 2, "dependencies": []}
+        {
+            "node_id": m,
+            "model_id": m,
+            "input_tokens": 60,
+            "output_tokens": 2,
+            "dependencies": [],
+        }
         for m in ["32B", "7B"]
     ]
     assert simulate_dag(plan)["status"] == "COMPLETED"

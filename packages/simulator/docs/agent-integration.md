@@ -11,7 +11,7 @@ GPU或第三方Web框架，也不承担Agent对话、任务评分或语义质量
 ```mermaid
 flowchart LR
   A["课程界面 / 学习Agent"] --> B["课程后端"]
-  B -->|"原始JSON字节"| C["POST /v1/simulate"]
+  B -->|"原始JSON字节"| C["POST /v1/simulate 或 /v2/simulate"]
   C --> D["版本化目录 + 现有模拟引擎"]
   D --> E["完整请求与逐设备记录"]
   E --> B
@@ -28,8 +28,8 @@ python -m mlsys_sim.agent_service --port 8877
 | 项目 | 当前约定 |
 | --- | --- |
 | 服务地址 | `http://127.0.0.1:8877`，仅loopback，无外部监听开关 |
-| 执行 | `POST /v1/simulate`，`Content-Type: application/json`，同步返回 |
-| 目录 | `GET /v1/catalog`，包括身份、支持范围、HTTP限制 |
+| 执行 | `POST /v1/simulate` 或 `POST /v2/simulate`，`Content-Type: application/json`，同步返回 |
+| 目录 | `GET /v1/catalog` 或 `GET /v2/catalog`，包括身份、支持范围、HTTP限制 |
 | 认证 | 本机loopback不需要密钥；不开放跨域浏览器调用 |
 | 单次body | 最大2 MiB，严格UTF-8 JSON，不允许重复字段、非有限数或未知字段 |
 | 并发 | 每个服务进程1个执行槽，忙时429 `AGENT_BUSY`，附 `Retry-After: 1` |
@@ -41,6 +41,38 @@ python -m mlsys_sim.agent_service --port 8877
 错误体为 `{"error":{"code":"...","message":"...","field":null}}`。
 连接中断不证明服务已经停止；当前没有幂等重试、持久任务ID、轮询、取消或队列。
 同机课程后端可以直接调用；跨机器部署与认证需单独设计，不能把这个loopback服务直接公开。
+
+## v2 单机 W7900D 的张量并行与流水线并行
+
+Lab 的 `native-w7900d-v1` 课程配置使用 `mlab.simulator.v2` 协议。服务端和进程内调用
+共用同一套校验与转换。两种协议各有独立的 HTTP 入口，混用版本返回 422。
+原有 `protocol-v1.*` 课程继续使用 v1 的 `kind/degree`。
+
+1. 读取 `GET /v2/catalog`，核对硬件、模型、并行度和设备顺序。将原样返回的
+   `catalog_version` 和 `experiment_sha256` 写入请求顶层，设置 `schema` 为
+   `mlab.simulator.v2`。服务只加载随包提供的 W7900D 实验参数，拒绝客户端路径。
+2. 在 `infra.nodes` 声明一个节点，设备 ID 使用 `gpu0` 至 `gpu7`，硬件为 `w7900d`。
+   每个部署显式设置 `parallel.tp` 和 `parallel.pp`。TP 可取 1、2、4、8，PP 与副本数
+   均为正整数。每个部署独占 `replicas × pp × tp` 张卡，所有部署合计最多八张。
+   `strategy.serving.kv_budget_gib` 是每卡预算，`max_concurrency` 按副本生效。
+3. 将完整请求发送至 `POST /v2/simulate`。工作负载可选 `open_loop` 或 `dag`。
+   响应保留原始请求摘要、实际配置、逐卡显存记录和逐请求的副本编号与设备列表。
+   同机进程内可直接调用 `handle_agent_request(raw)`，由请求的协议版本选择适配器。
+
+下面的部署按副本、流水线阶段、张量并行秩排列。第一个副本在前两张卡上执行第一阶段，
+在随后两张卡上执行第二阶段。该副本完成的请求会返回这四张卡的有序 ID。
+
+```json
+{
+  "model": "qwen3-4b", "weight_precision": "BF16", "kv_precision": "BF16",
+  "context_tokens": 40960, "replicas": 2, "parallel": {"tp": 2, "pp": 2},
+  "devices": ["gpu0", "gpu1", "gpu2", "gpu3", "gpu4", "gpu5", "gpu6", "gpu7"]
+}
+```
+
+适配器将并行度和设备顺序传给已有模拟引擎。Qwen3-4B 使用随包的 W7900D 通信参数，
+Qwen3-0.6B 使用课程模型结构和外推系数，响应中标记为 `extrapolated`。两者仅支持 BF16，
+不提供能耗和真机性能保证。以下章节描述 v1 的首个目录。
 
 ## 首个目录的明确范围
 

@@ -1,4 +1,4 @@
-"""Run ledger integration for the public Agent API and the opt-in native simulator."""
+"""Run ledger integration for the v1 and v2 simulator Agent APIs."""
 from copy import deepcopy
 import hashlib
 import json
@@ -34,8 +34,8 @@ def request_bytes(root, spec, identifier, settings):
         require(deployment["weight_precision"] == deployment["kv_precision"] == "BF16", "E_OUT_OF_SPACE",
                 "The pinned simulator catalog supports BF16 weights and KV only")
     from .simulator_profiles import PROFILES
-    local = settings["base_url"] == native.PROFILE
-    supported = ({PROFILES[native.PROFILE]["hardware"]} if local else
+    parallel = settings["catalog_version"] == native.CATALOG
+    supported = ({PROFILES[native.PROFILE]["hardware"]} if parallel else
                  {p["hardware"] for key, p in PROFILES.items() if key != native.PROFILE})
     require(all(device["hardware"] in supported for node in spec["infra"]["nodes"] for device in node["devices"]),
             "E_OUT_OF_SPACE", "The pinned simulator catalog supports " + ", ".join(sorted(supported)) + " only")
@@ -45,13 +45,11 @@ def request_bytes(root, spec, identifier, settings):
                "task": spec["task"], "candidate_id": spec["candidate_id"],
                "workload": {"mode": spec["workload"]["mode"], "requests": rows, "source_sha256": reference["sha256"]},
                "infra": spec["infra"], "strategy": strategy, "evaluation": spec["evaluation"], "execution": execution}
-    if local:
+    if parallel:
         payload.update(schema=native.SCHEMA, experiment_sha256=settings["experiment_sha256"])
     raw = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-    if local:
-        native.make_plan(native.NativeRequest.model_validate_json(raw, strict=True))
-    else:
-        RunRequest.model_validate_json(raw, strict=True)
+    request_type = native.NativeRequest if parallel else RunRequest
+    request_type.model_validate_json(raw, strict=True)
     return raw
 
 
@@ -63,11 +61,11 @@ def execute(root, run, spec, settings):
     raw = request_bytes(root, spec, identifier, settings)
     wire = {"simulator-request.json": raw}
     source = "in-tree simulator, in-process" if endpoint == INPROCESS else "external simulator HTTP API"
-    if endpoint == native.PROFILE:
-        source = "in-tree simulator, native W7900D"
     provenance = {"source": source, "endpoint": endpoint,
                   "model_aliases": settings["model_aliases"], "expected_version": settings["version"],
                   "input_sha256": "sha256:" + hashlib.sha256(raw).hexdigest()}
+    if settings["catalog_version"] == native.CATALOG:
+        provenance.update(protocol=native.SCHEMA, experiment_sha256=settings["experiment_sha256"])
     lock = ROOT / "workspaces/.simulator-locks" / (hashlib.sha256(endpoint.encode()).hexdigest() + ".lock")
     with file_lock(lock):
         store = Store(root)
@@ -83,7 +81,7 @@ def execute(root, run, spec, settings):
         finally:
             store.close()
         try:
-            exchange = client_for(endpoint, spec["evaluation"]["timeout_s"] + 10).simulate(raw)
+            exchange = client_for(settings, spec["evaluation"]["timeout_s"] + 10).simulate(raw)
             wire["simulator-response.json"] = exchange["response_bytes"]
             result = exchange["result"]
             if result["backend"]["version"] != settings["version"]:

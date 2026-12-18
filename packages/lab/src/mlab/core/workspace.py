@@ -122,7 +122,7 @@ def initialize(destination, task_id, simulator="mlsys", provider=None, hardware=
     require(simulator_profile is None or simulator_profile in PROFILES, "E_SCHEMA", "Unknown simulator profile", 2)
     if simulator_profile == native.PROFILE:
         require(task_id in native.TASKS and hardware != "remote", "E_SCHEMA",
-                f"{native.PROFILE} supports local simulation of 9.2 and 9.3 only", 2)
+                f"{native.PROFILE} supports simulation of 9.2 and 9.3 only", 2)
     service = service_settings(simulator_url, simulator_profile) if simulator == "mlsys" else None
     destination = Path(destination).resolve()
     require(not destination.exists(), "E_SCHEMA", "destination exists; choose a new directory", 2)
@@ -390,8 +390,8 @@ class Lab:
         """One candidate checked against the task's schema, decision space and placement rules (and, on the
         simulator, a preflight of its request); returns the normalized candidate. Shared by plans and jobs."""
         validated = Candidate.model_validate(raw)
-        local = self.config.get("simulator_profile") == native.PROFILE
-        require(isinstance(validated.strategy, NativeStrategy) == local, "E_MECHANISM_UNSUPPORTED",
+        parallel_profile = self.config.get("simulator_profile") == native.PROFILE
+        require(isinstance(validated.strategy, NativeStrategy) == parallel_profile, "E_MECHANISM_UNSUPPORTED",
                 f"Only {native.PROFILE} accepts and requires parallel.tp and parallel.pp")
         candidate = dump(validated)
         catalog = load(self.root / "task/catalog.json")
@@ -422,7 +422,7 @@ class Lab:
                 return [item for key, value in obj.items() for item in leaves(value, prefix + "." + key if prefix else key)]
             return [prefix]
         permitted = set(self.task["decision_space"]) | {"deployments.devices"}
-        if local and strategy["serving"]["kv_fraction"] is None:
+        if parallel_profile and strategy["serving"]["kv_fraction"] is None:
             permitted.add("serving.kv_fraction")
         for leaf in leaves(explicit):
             require(leaf in permitted, "E_OUT_OF_SPACE", f"{leaf} is not configurable in this task")
@@ -432,7 +432,7 @@ class Lab:
             require(set(deployment.devices) <= devices, "E_OUT_OF_SPACE", "unknown device")
             require(len(set(deployment.devices)) == len(deployment.devices), "E_SCHEMA", "duplicate device placement", 2)
             require(len(deployment.devices) == deployment.parallel.width * deployment.replicas, "E_SCHEMA",
-                    "placement must match replicas × TP × PP" if local else "placement must match parallel degree times replicas", 2)
+                    "placement must match replicas × TP × PP" if parallel_profile else "placement must match parallel degree times replicas", 2)
         if self.simulator == "mlsys":
             from ..backends.simulator_backend import request_bytes
             request_bytes(self.root, self.make_spec(candidate, seed, 0, "development"),

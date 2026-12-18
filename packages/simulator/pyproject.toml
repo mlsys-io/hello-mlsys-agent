@@ -40,13 +40,18 @@ mlsys_internal_capture = "mlsys_sim.vllm_hooks:register_vllm_hooks"
 "Mirror" = "https://github.com/eyuansu62/mlsys-simulator"
 
 [tool.setuptools]
-packages = ["mlsys_sim", "mlsys_sim.web_assets"]
+include-package-data = false
+packages = ["mlsys_sim", "mlsys_sim.web_assets", "mlsys_sim.agent_w7900d"]
+
+[tool.setuptools.package-dir]
+"mlsys_sim.agent_w7900d" = "examples/w7900d-parameters-20261128"
 
 [tool.setuptools.dynamic]
 version = {attr = "mlsys_sim.__version__"}
 
 [tool.setuptools.package-data]
 mlsys_sim = ["py.typed", "web_assets/*.html", "web_assets/*.css", "web_assets/*.js"]
+"mlsys_sim.agent_w7900d" = ["tp8-experiment.json", "model-qwen3-4b.json", "hardware/w7900d-world-size.json"]
 
 [tool.ruff]
 target-version = "py311"

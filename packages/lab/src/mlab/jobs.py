@@ -6,9 +6,9 @@ Any job runner can call them, so the same code serves a laptop, CI and a cluster
     from mlab.jobs import run; run("simulate", payload_text)           # e.g. a FlowMesh/Lumilake python task
 
 Jobs
-  simulate   {"requests": [<mlab.simulator.v1 request>, ...]}  ->  {"results": [{"status", "response"}, ...]}
+  simulate   {"requests": [<mlab.simulator.v1 or v2 request>, ...]}  ->  {"results": [{"status", "response"}, ...]}
              Pass each request as its exact JSON text (a string) to keep its input_sha256; an object is accepted
-             and serialized compactly. Each "response" is the exact JSON text POST /v1/simulate would return.
+             and serialized compactly. Each "response" is the exact JSON text the matching simulate endpoint would return.
   sweep      {"task": "9.2" | "9.3"}  ->  the reference optimum (mlab.teacher.sweep) for the exercise profile
   calibrate  {"train": <dataset>, "holdout": <dataset>, "current_profile": <profile> | null, "version": "vN",
               "budgets": {...} | null, "allow_test_fixture": false}
@@ -332,7 +332,7 @@ def evaluate(payload):
         raise JobError("E_BUDGET", f"at most {MAX_EVALUATIONS} candidate x seed x (workload + resample) evaluations per job")
     results = []
     with _exercise(payload.get("task"), _profile(payload)) as lab:
-        client = client_for(lab.config["simulator_service"]["base_url"], lab.config["run_timeout_s"])
+        client = client_for(lab.config["simulator_service"], lab.config["run_timeout_s"])
         unknown = sorted(set(workloads) - {"development", *lab.task["holdouts"]})
         if unknown:
             raise JobError("E_SCHEMA", f"unknown workloads {unknown}; use development or {lab.task['holdouts']}")

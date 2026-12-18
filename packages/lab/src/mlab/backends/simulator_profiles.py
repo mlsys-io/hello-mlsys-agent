@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 
 from ..contracts import Candidate
-from ..core.io import ROOT, atomic, dump, hashed, load, require
+from ..core.io import ROOT, LabError, atomic, dump, hashed, load, require
 from . import native_parallel as native
 
 PROFILE = "protocol-v1.20"  # the default exercise profile; others are chosen explicitly
@@ -40,14 +40,31 @@ PROFILES = {
 HTTP_VERSION = "1.24.0"
 
 
+def parallel_catalog(base_url=None):
+    """Discover the v2 capability before creating a workspace. Never fall back to v1 on a miss."""
+    from .simulator_http import SimulatorHTTPClient, SimulatorInProcessClient, inprocess_available
+    if base_url is None:
+        require(inprocess_available(), "E_BACKEND_UNAVAILABLE",
+                f"{native.PROFILE} requires the updated simulator or --simulator-url for a v2 service", 4)
+        client = SimulatorInProcessClient(protocol=native.SCHEMA)
+    else:
+        client = SimulatorHTTPClient(base_url, timeout_s=10, protocol=native.SCHEMA)
+    try:
+        catalog = client.catalog()
+    except (RuntimeError, ValueError, TypeError) as error:
+        raise LabError("E_BACKEND_UNAVAILABLE",
+                       f"{native.PROFILE} requires /v2/catalog on an updated simulator. {error}", 4) from error
+    native.check_catalog(catalog)
+    return client.base_url, catalog
+
+
 def service_settings(base_url=None, profile=None):
     """No URL: the in-tree simulator in-process when installed, else the loopback service."""
     from .simulator_http import INPROCESS, SimulatorHTTPClient, SimulatorInProcessClient, inprocess_available
     if profile == native.PROFILE:
-        require(base_url is None, "E_SCHEMA", f"{profile} is local only and cannot use --simulator-url", 2)
-        base = native.experiment()
-        return {"base_url": profile, "catalog_version": native.CATALOG, "version": SimulatorInProcessClient.version(),
-                "experiment_sha256": native.fingerprint(base), "model_aliases": dict(ALIASES)}
+        endpoint, catalog = parallel_catalog(base_url)
+        return {"base_url": endpoint, "catalog_version": native.CATALOG, "version": catalog["simulator_version"],
+                "experiment_sha256": catalog["experiment_sha256"], "model_aliases": dict(ALIASES)}
     if base_url is None and inprocess_available():
         endpoint, version = INPROCESS, SimulatorInProcessClient.version()
     else:
@@ -81,10 +98,10 @@ def prepare(root, task, catalog, profile):
     task_id = task["id"]
     original = deepcopy(task["frozen"])
     models = ["llm-4b", "llm-0.6b"] if task_id == "9.3" else ["llm-0.6b", "llm-1.7b", "llm-4b"]
-    local = profile == native.PROFILE
-    if local and task_id == "9.2":
+    parallel_profile = profile == native.PROFILE
+    if parallel_profile and task_id == "9.2":
         models = ["llm-4b"]
-    count = 8 if local else 4 if task_id == "9.3" else 1
+    count = 8 if parallel_profile else 4 if task_id == "9.3" else 1
     infra_id = f"{hardware}_x{count}"
     catalog["models"].update({"llm-0.6b": 0.6, "llm-1.7b": 1.7, "llm-4b": 4.0})
     catalog["infra"][infra_id] = {"id": infra_id, "nodes": [{"id": "node0", "devices": [
@@ -105,7 +122,7 @@ def prepare(root, task, catalog, profile):
         "cache.prefix_cache": enum([False]), "scheduling.priority": enum(["fifo"]),
         "scheduling.preemption": enum(["none"]), "speculative": enum([False]),
     }
-    if local:
+    if parallel_profile:
         task["budget"]["hardware"]["runs_total"] = 0
         rules = task["decision_space"]
         del rules["deployments.parallel.kind"], rules["deployments.parallel.degree"], rules["serving.kv_fraction"]
@@ -138,15 +155,15 @@ def prepare(root, task, catalog, profile):
     for deployment in strategy["deployments"]:
         deployment.update(model={"llm-32b": "llm-4b", "llm-7b": "llm-0.6b"}.get(deployment["model"], "llm-1.7b"),
                           weight_precision="BF16", kv_precision="BF16")
-        if local:
+        if parallel_profile:
             deployment.update(parallel={"tp": 1, "pp": 1})
             if task_id == "9.2":
                 deployment["model"] = "llm-4b"
-    if local:
+    if parallel_profile:
         strategy["serving"]["kv_budget_gib"] = 8
     baseline = dump(Candidate.model_validate(baseline))
     atomic(root / "task/baselines/baseline.yaml", baseline)
-    if local:
+    if parallel_profile:
         candidates = list(native_candidates(baseline))
     else:
         candidates = protocol_candidates(task_id, baseline)
@@ -154,7 +171,7 @@ def prepare(root, task, catalog, profile):
         atomic(root / "task/examples/candidates" / (candidate["id"] + ".yaml"), candidate)
     task_name = {"9.1": "9.1-edge", "9.2": "9.2-sla", "9.3": "9.3-dag"}[task_id]
     plan = load(ROOT / "examples" / task_name / "plan.yaml")
-    if local:
+    if parallel_profile:
         plan.update(seeds=[42], question="How does Qwen3-4B parallelism affect the task objective?",
                     derived_requirements=[{"name": "Placement", "value": "At most eight exclusive ranks",
                                            "derivation": "Each replica needs TP × PP devices."}])

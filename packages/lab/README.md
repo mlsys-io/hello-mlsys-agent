@@ -134,13 +134,26 @@ Start from `baseline`, `tp2`, `pp2`, `tp2_pp2` or, for 9.2, `tp8`.
 The deployment stores `"parallel": {"tp": 2, "pp": 2}`. In an Explore draft, use indexed fields such as
 `deployments.0.parallel.tp` and pass `deployments.0.devices` as a JSON array encoded as text.
 
-This profile calls the in-tree simulator locally and records the resolved experiment hash with the input.
+This profile uses the simulator's Agent API v2. By default Lab calls the installed simulator in-process.
+To run Lab and the simulator in separate environments, start the updated loopback service in one terminal
+and point a new course at it from another. The Lab environment then needs no simulator installation.
+
+```bash
+# Simulator terminal
+uv run --no-sync mlsys-sim-agent --port 8877
+# Lab terminal
+uv run --no-sync mlab web workspaces/w7900d-http --simulator mlsys --simulator-profile native-w7900d-v1 --simulator-url http://127.0.0.1:8877
+```
+
+Lab checks `/v2/catalog` before accepting a course and sends the experiment hash with each `/v2/simulate`
+request. An older v1-only server must be updated to use this profile. The suffix in `native-w7900d-v1`
+identifies the exercise profile revision. Both transports use `mlab.simulator.v2` for this profile.
 It uses the W7900D communication fits from [simulator PR #14](https://github.com/mlsys-io/hello-mlsys-agent/pull/14).
 Task 9.2 runs Qwen3-4B BF16. Task 9.3 uses the short dependency trace and adds a Qwen3-0.6B worker pool,
 an extrapolation. Concurrency is per replica and the explicit KV budget is per GPU (8 GiB by default).
 The batch and pipeline transport limits are 40,960 tokens. PP uses native P2P transport with at most
 eight requests per microbatch. End-to-end speed and quality are unverified. The profile supports simulation
-only. External `--simulator-url`, the single-GPU sandbox and task 9.1 are unavailable with it.
+only. The single-GPU sandbox and task 9.1 are unavailable with it.
 The `protocol-v1.*` profiles keep their original HTTP v1 contract and single-GPU replicas.
 
 ### GPU sandboxes

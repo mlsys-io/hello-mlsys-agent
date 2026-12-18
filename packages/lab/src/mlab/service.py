@@ -188,7 +188,7 @@ def _capacity(task, candidate, seed, workload, profile_payload, base_row, switch
         validated = lab.validate_candidate(candidate, seed)
         holdout = None if workload == "development" else workload
         try:
-            client = client_for(lab.config["simulator_service"]["base_url"], lab.config["run_timeout_s"])
+            client = client_for(lab.config["simulator_service"], lab.config["run_timeout_s"])
             result = jobs.search_capacity(lab, client, validated, seed, workload, holdout,
                                           None, base_row, max_x)
         except jobs.JobError as error:
@@ -259,22 +259,26 @@ def hardware(payload):
         raise ServiceError("bad_profile", f"unknown profile {profile!r}; use one of {', '.join(sorted(PROFILES))}")
     hw = PROFILES[profile]["hardware"]
     if profile == native.PROFILE:
+        from .backends.simulator_profiles import parallel_catalog
         if task not in native.TASKS:
             raise ServiceError("bad_profile", f"{profile} supports 9.2 and 9.3 only")
-        devices = native.experiment().infra.devices
-        gpus, device = len(devices), devices[0]
-    else:
-        try:
-            from mlsys_sim.agent_catalog import resolve_agent_device
-            device = resolve_agent_device(hw, "gpu0", PROFILES[profile]["catalog_version"])
-        except ImportError:  # the loopback HTTP simulator: the lab's own catalog has the memory only
-            device = None
-        gpus = 4 if task == "9.3" else 1
+        _, catalog = parallel_catalog()
+        gpu = catalog["hardware"][0]
+        count = len(gpu["device_ids"])
+        size = gpu["capacity_bytes"] / 2**30
+        return {"schema": SCHEMA, "task": task, "profile": profile, "hardware": hw, "gpus": count,
+                "gpu": gpu["name"], "gpu_memory_gib": round(size, 2), "total_memory_gib": round(size * count, 2),
+                "compute_tflops": gpu["compute_tflops"], "memory_bandwidth_gbs": gpu["memory_bandwidth_gbps"],
+                "measured_on": native.NOTICE}
+    try:
+        from mlsys_sim.agent_catalog import resolve_agent_device
+        device = resolve_agent_device(hw, "gpu0", PROFILES[profile]["catalog_version"])
+    except ImportError:  # the loopback HTTP simulator: the lab's own catalog has the memory only
+        device = None
+    gpus = 4 if task == "9.3" else 1
     out = {"schema": SCHEMA, "task": task, "profile": profile, "hardware": hw, "gpus": gpus,
            "gpu": PROFILES[profile]["label"],
            "measured_on": f"published specifications ({profile}); the simulator models these, it does not measure them"}
-    if profile == native.PROFILE:
-        out["measured_on"] = native.NOTICE
     if device is not None:
         out.update(gpu=device.name.split(" · ")[0], gpu_memory_gib=round(device.memory_bytes / 1024**3, 2),
                    compute_tflops=device.compute_tflops, memory_bandwidth_gbs=device.memory_bandwidth_gbps)

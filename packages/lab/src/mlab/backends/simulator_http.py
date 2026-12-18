@@ -60,6 +60,11 @@ def adapt_response(request_bytes, payload):
     """Validate the wire record and calculate metrics without inventing observations."""
     request = RunRequest.model_validate_json(request_bytes, strict=True)
     response = check_response(request_bytes, payload)
+    return adapt_records(request, response)
+
+
+def adapt_records(request, response):
+    """Derive Lab metrics from a validated simulator exchange."""
     if response.evidence_level != "simulated":
         raise ValueError("The simulator HTTP client requires real simulated evidence")
     inputs = {row.request_id: row for row in request.workload.requests}
@@ -210,6 +215,9 @@ class SimulatorInProcessClient:
 
 def client_for(endpoint, timeout_s):
     """The transport a workspace was configured with."""
+    from .native_parallel import PROFILE, NativeClient
+    if endpoint == PROFILE:
+        return NativeClient()
     if endpoint == INPROCESS:
         return SimulatorInProcessClient(timeout_s=timeout_s)
     return SimulatorHTTPClient(endpoint, timeout_s=timeout_s)

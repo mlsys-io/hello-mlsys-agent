@@ -243,3 +243,41 @@ export function Tradeoff({
     </div>
   );
 }
+
+export function rankCount(pool: Data) {
+  return (pool.replicas ?? 1) * pool.parallel.tp * pool.parallel.pp;
+}
+
+export function RankGroups({ pool }: { pool: Data }) {
+  const { tp, pp } = pool.parallel;
+  const replicas = pool.replicas ?? 1;
+  if (![replicas, tp, pp].every((v) => Number.isInteger(v) && v > 0 && v <= 8)) {
+    return <ErrorLine text={t('Choose positive integers for replicas, TP and PP.')} />;
+  }
+  if (pool.devices.length !== rankCount(pool)) {
+    return (
+      <ErrorLine
+        text={t(
+          'Selected {used} of {required} required GPUs. Adjust the layout or free GPUs in another pool.',
+          { used: pool.devices.length, required: rankCount(pool) },
+        )}
+      />
+    );
+  }
+  return (
+    <div className="rank-groups" aria-live="polite">
+      <span>
+        {t('Replicas × TP × PP')} = {replicas} × {tp} × {pp} = {pool.devices.length}
+      </span>
+      {Array.from({ length: replicas }, (_, replica) => (
+        <span key={replica}>
+          {t('Replica {number}', { number: replica + 1 })} ·{' '}
+          {Array.from({ length: pp }, (_, stage) => {
+            const start = (replica * pp + stage) * tp;
+            return pool.devices.slice(start, start + tp).join(' + ');
+          }).join(' → ')}
+        </span>
+      ))}
+    </div>
+  );
+}

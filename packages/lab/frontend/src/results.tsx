@@ -41,7 +41,7 @@ import {
   type Run,
   type Workspace,
 } from './api';
-import { Badge, Button, Empty, ErrorLine, Modal, Tradeoff } from './ui';
+import { Badge, Button, Empty, ErrorLine, Modal, RankGroups, Tradeoff } from './ui';
 
 export function RunTable({
   workspace,
@@ -210,13 +210,15 @@ export function RunTable({
           </p>
         </div>
         <div className="actions">
-          <Button
-            onClick={onMeasure}
-            disabled={!workspace.experiments.some((item) => item.approved || item.editable)}
-          >
-            <Cpu size={15} />
-            {t('Arrange measurement')}
-          </Button>
+          {!workspace.simulation_only && (
+            <Button
+              onClick={onMeasure}
+              disabled={!workspace.experiments.some((item) => item.approved || item.editable)}
+            >
+              <Cpu size={15} />
+              {t('Arrange measurement')}
+            </Button>
+          )}
           {workspace.runs.length > 0 && (
             <Button className="primary" onClick={onDiscuss}>
               <MessageSquare size={15} />
@@ -480,7 +482,7 @@ export function RunDetail({
               {t('Modify and run again')}
             </Button>
           )}
-          {origin && (
+          {origin && !workspace.simulation_only && (
             <Button onClick={() => onMeasure(origin, run)}>
               <Cpu size={15} />
               {t('Measure this configuration')}
@@ -660,6 +662,18 @@ export function RunDetail({
       {data && tab === 'configuration' && (
         <section className="detail-panel">
           <h2>{t('Configuration used for this run')}</h2>
+          {data.strategy?.deployments?.map((pool: Data) =>
+            pool.parallel?.tp ? (
+              <div key={pool.model}>
+                <h3>{pool.model}</h3>
+                <p>
+                  {label('deployments.parallel.tp')} {pool.parallel.tp} ·{' '}
+                  {label('deployments.parallel.pp')} {pool.parallel.pp}
+                </p>
+                <RankGroups pool={pool} />
+              </div>
+            ) : null,
+          )}
           {data.config_diff?.length > 0 && (
             <div className="warning-note">
               {t('Some settings differed from the requested configuration.')}
@@ -733,6 +747,12 @@ export function RunDetail({
                       <dd>{number(selectedRequest.ttft)} ms</dd>
                     </div>
                   </dl>
+                  {selectedRequest.device_ids?.length > 0 && (
+                    <p>
+                      {t('Replica {number}', { number: selectedRequest.replica_index + 1 })} ·{' '}
+                      {selectedRequest.device_ids.join(', ')}
+                    </p>
+                  )}
                   {selectedRequest.depends_on?.length > 0 && (
                     <p>
                       {t('Depends on')}: {selectedRequest.depends_on.join(', ')}

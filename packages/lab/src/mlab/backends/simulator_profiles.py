@@ -4,6 +4,7 @@ import json
 
 from ..contracts import Candidate
 from ..core.io import ROOT, atomic, dump, hashed, load, require
+from . import native_parallel as native
 
 PROFILE = "protocol-v1.20"  # the default exercise profile; others are chosen explicitly
 ALIASES = {"llm-0.6b": "qwen3-0.6b", "llm-1.7b": "qwen3-1.7b", "llm-4b": "qwen3-4b"}
@@ -13,6 +14,8 @@ NOTICE = ("Integration exercise: Qwen3 BF16 models on RX9070XT. These configurat
 # One exercise profile per target GPU. `catalog_version` is the simulator catalog that publishes the device: a profile
 # never moves to a newer catalog than the one that introduced its hardware, so v1.20 numbers stay byte-identical.
 PROFILES = {
+    native.PROFILE: {"hardware": "w7900d", "label": "W7900D", "catalog_version": native.CATALOG,
+                     "notice": native.NOTICE},
     "protocol-v1.20": {"hardware": "rx9070xt", "label": "RX9070XT", "catalog_version": "mlsys-agent-catalog-v1",
                        "notice": NOTICE},
     "protocol-v1.21": {"hardware": "rtx5080", "label": "RTX5080", "catalog_version": "mlsys-agent-catalog-v2",
@@ -40,12 +43,35 @@ HTTP_VERSION = "1.24.0"
 def service_settings(base_url=None, profile=None):
     """No URL: the in-tree simulator in-process when installed, else the loopback service."""
     from .simulator_http import INPROCESS, SimulatorHTTPClient, SimulatorInProcessClient, inprocess_available
+    if profile == native.PROFILE:
+        require(base_url is None, "E_SCHEMA", f"{profile} is local only and cannot use --simulator-url", 2)
+        base = native.experiment()
+        return {"base_url": profile, "catalog_version": native.CATALOG, "version": SimulatorInProcessClient.version(),
+                "experiment_sha256": native.fingerprint(base), "model_aliases": dict(ALIASES)}
     if base_url is None and inprocess_available():
         endpoint, version = INPROCESS, SimulatorInProcessClient.version()
     else:
         endpoint, version = SimulatorHTTPClient(base_url or "http://127.0.0.1:8877").base_url, HTTP_VERSION
     return {"base_url": endpoint, "catalog_version": PROFILES[profile or PROFILE]["catalog_version"], "version": version,
             "model_aliases": dict(ALIASES)}
+
+
+def native_candidates(baseline):
+    """Preserve each pool's replica count while varying the first pool's rank layout."""
+    yield baseline
+    for name, tp, pp in [("tp2", 2, 1), ("pp2", 1, 2), ("tp2_pp2", 2, 2), ("tp8", 8, 1)]:
+        candidate = deepcopy(baseline)
+        deployments = candidate["strategy"]["deployments"]
+        if tp * pp + sum(d["replicas"] for d in deployments[1:]) > 8:
+            continue
+        candidate.update(id=name, rationale=f"Qwen3-4B with TP={tp} and PP={pp}")
+        deployments[0]["parallel"] = {"tp": tp, "pp": pp}
+        offset = 0
+        for d in deployments:
+            size = d["replicas"] * d["parallel"]["tp"] * d["parallel"]["pp"]
+            d["devices"] = [f"gpu{i}" for i in range(offset, offset + size)]
+            offset += size
+        yield candidate
 
 
 def prepare(root, task, catalog, profile):
@@ -55,11 +81,15 @@ def prepare(root, task, catalog, profile):
     task_id = task["id"]
     original = deepcopy(task["frozen"])
     models = ["llm-4b", "llm-0.6b"] if task_id == "9.3" else ["llm-0.6b", "llm-1.7b", "llm-4b"]
-    infra_id = f"{hardware}_x4" if task_id == "9.3" else f"{hardware}_x1"
+    local = profile == native.PROFILE
+    if local and task_id == "9.2":
+        models = ["llm-4b"]
+    count = 8 if local else 4 if task_id == "9.3" else 1
+    infra_id = f"{hardware}_x{count}"
     catalog["models"].update({"llm-0.6b": 0.6, "llm-1.7b": 1.7, "llm-4b": 4.0})
     catalog["infra"][infra_id] = {"id": infra_id, "nodes": [{"id": "node0", "devices": [
-        {"id": f"gpu{i}", "hardware": hardware} for i in range(4 if task_id == "9.3" else 1)]}]}
-    task.update(status="integration_exercise", source=task["source"] + "; explicit " + PROFILE,
+        {"id": f"gpu{i}", "hardware": hardware} for i in range(count)]}]}
+    task.update(status="integration_exercise", source=task["source"] + "; explicit " + profile,
                 infra_options=[infra_id])
     enum = lambda values: {"type": "enum", "values": values}
     span = lambda low, high: {"type": "range", "min": low, "max": high}
@@ -75,6 +105,13 @@ def prepare(root, task, catalog, profile):
         "cache.prefix_cache": enum([False]), "scheduling.priority": enum(["fifo"]),
         "scheduling.preemption": enum(["none"]), "speculative": enum([False]),
     }
+    if local:
+        task["budget"]["hardware"]["runs_total"] = 0
+        rules = task["decision_space"]
+        del rules["deployments.parallel.kind"], rules["deployments.parallel.degree"], rules["serving.kv_fraction"]
+        rules["deployments.parallel.tp"] = enum([1, 2, 4, 8])
+        rules["deployments.parallel.pp"] = span(1, 8)
+        rules["deployments.replicas"] = span(1, 8)
     path = root / "task" / task["frozen"]["workload_requests"]["path"]
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     if task_id == "9.3":
@@ -101,8 +138,32 @@ def prepare(root, task, catalog, profile):
     for deployment in strategy["deployments"]:
         deployment.update(model={"llm-32b": "llm-4b", "llm-7b": "llm-0.6b"}.get(deployment["model"], "llm-1.7b"),
                           weight_precision="BF16", kv_precision="BF16")
+        if local:
+            deployment.update(parallel={"tp": 1, "pp": 1})
+            if task_id == "9.2":
+                deployment["model"] = "llm-4b"
+    if local:
+        strategy["serving"]["kv_budget_gib"] = 8
     baseline = dump(Candidate.model_validate(baseline))
     atomic(root / "task/baselines/baseline.yaml", baseline)
+    if local:
+        candidates = list(native_candidates(baseline))
+    else:
+        candidates = protocol_candidates(task_id, baseline)
+    for candidate in candidates:
+        atomic(root / "task/examples/candidates" / (candidate["id"] + ".yaml"), candidate)
+    task_name = {"9.1": "9.1-edge", "9.2": "9.2-sla", "9.3": "9.3-dag"}[task_id]
+    plan = load(ROOT / "examples" / task_name / "plan.yaml")
+    if local:
+        plan.update(seeds=[42], question="How does Qwen3-4B parallelism affect the task objective?",
+                    derived_requirements=[{"name": "Placement", "value": "At most eight exclusive ranks",
+                                           "derivation": "Each replica needs TP × PP devices."}])
+    plan.update(simulator="mlsys", candidates=["candidates/" + item["id"] + ".yaml" for item in candidates])
+    atomic(root / "task/examples/plan.yaml", plan)
+    return rows
+
+
+def protocol_candidates(task_id, baseline):
     first, second = deepcopy(baseline), deepcopy(baseline)
     if task_id == "9.1":
         first.update(id="bf16_0_6b", rationale="Smaller model with the same BF16 precision")
@@ -121,10 +182,4 @@ def prepare(root, task, catalog, profile):
         third.update(id="concurrency_1", rationale="One active request per replica")
         third["strategy"]["serving"]["max_concurrency"] = 1
         candidates.append(third)
-    for candidate in candidates:
-        atomic(root / "task/examples/candidates" / (candidate["id"] + ".yaml"), candidate)
-    task_name = {"9.1": "9.1-edge", "9.2": "9.2-sla", "9.3": "9.3-dag"}[task_id]
-    plan = load(ROOT / "examples" / task_name / "plan.yaml")
-    plan.update(simulator="mlsys", candidates=["candidates/" + item["id"] + ".yaml" for item in candidates])
-    atomic(root / "task/examples/plan.yaml", plan)
-    return rows
+    return candidates

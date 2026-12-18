@@ -46,6 +46,9 @@ import json
 import re
 import sys
 
+from .backends import native_parallel as native
+from .core.io import LabError
+
 SCHEMA = "mlab.service.v1"
 DEPLOYMENT_RE = re.compile(r"^deployments\[(\d+)\]\.")
 
@@ -145,6 +148,8 @@ def design(payload):
         "measured_on": f"MLSys simulator {out.get('simulator_version', '?')} · {profile} · task {task}, "
                        f"{workload} workload, seed {seed}",
     }
+    if profile == native.PROFILE:
+        answer.update(deployments=row["deployments"], per_device=row["per_device"], calibration=row["calibration"])
     if switch != "off":
         found = _capacity(task, candidate, seed, workload, profile_payload, row, switch, max_x)
         if found:
@@ -176,14 +181,15 @@ def _capacity_switch(value):
 def _capacity(task, candidate, seed, workload, profile_payload, base_row, switch, max_x):
     """The capacity search (mlab.capacity) for one design; None when the default is off for this task."""
     from . import capacity, jobs
-    from .backends.simulator_http import SimulatorInProcessClient
+    from .backends.simulator_http import client_for
     with jobs._exercise(task, jobs._profile(profile_payload)) as lab:
         if switch == "auto" and lab.task["objective"].get("metric") not in capacity.CAPACITY_OBJECTIVES:
             return None
         validated = lab.validate_candidate(candidate, seed)
         holdout = None if workload == "development" else workload
         try:
-            result = jobs.search_capacity(lab, SimulatorInProcessClient(), validated, seed, workload, holdout,
+            client = client_for(lab.config["simulator_service"]["base_url"], lab.config["run_timeout_s"])
+            result = jobs.search_capacity(lab, client, validated, seed, workload, holdout,
                                           None, base_row, max_x)
         except jobs.JobError as error:
             raise ServiceError("bad_capacity", f"task {task} has no capacity search: {error}") from error
@@ -211,7 +217,7 @@ def workload(payload):
         raise ServiceError("E_SCHEMA", "workload takes one JSON object")
     task = _task(payload)
     name = str(payload.get("workload") or "development")
-    with jobs._exercise(task) as lab:
+    with jobs._exercise(task, jobs._profile(payload)) as lab:
         frozen = lab.task["frozen"]
         key = "workload_requests" if name == "development" else f"holdout_{name}"
         if key not in frozen:
@@ -252,15 +258,23 @@ def hardware(payload):
     if profile not in PROFILES:
         raise ServiceError("bad_profile", f"unknown profile {profile!r}; use one of {', '.join(sorted(PROFILES))}")
     hw = PROFILES[profile]["hardware"]
-    try:
-        from mlsys_sim.agent_catalog import resolve_agent_device
-        device = resolve_agent_device(hw, "gpu0", PROFILES[profile]["catalog_version"])
-    except ImportError:  # the loopback HTTP simulator: the lab's own catalog has the memory only
-        device = None
-    gpus = 4 if task == "9.3" else 1
+    if profile == native.PROFILE:
+        if task not in native.TASKS:
+            raise ServiceError("bad_profile", f"{profile} supports 9.2 and 9.3 only")
+        devices = native.experiment().infra.devices
+        gpus, device = len(devices), devices[0]
+    else:
+        try:
+            from mlsys_sim.agent_catalog import resolve_agent_device
+            device = resolve_agent_device(hw, "gpu0", PROFILES[profile]["catalog_version"])
+        except ImportError:  # the loopback HTTP simulator: the lab's own catalog has the memory only
+            device = None
+        gpus = 4 if task == "9.3" else 1
     out = {"schema": SCHEMA, "task": task, "profile": profile, "hardware": hw, "gpus": gpus,
            "gpu": PROFILES[profile]["label"],
            "measured_on": f"published specifications ({profile}); the simulator models these, it does not measure them"}
+    if profile == native.PROFILE:
+        out["measured_on"] = native.NOTICE
     if device is not None:
         out.update(gpu=device.name.split(" · ")[0], gpu_memory_gib=round(device.memory_bytes / 1024**3, 2),
                    compute_tflops=device.compute_tflops, memory_bandwidth_gbs=device.memory_bandwidth_gbps)
@@ -309,6 +323,11 @@ def compose(payload):
     if base not in templates:
         raise ServiceError("bad_base", f"task {task} has no template {base!r}; templates: {', '.join(templates)}")
     candidate = apply_overrides(templates[base], overrides, spec["task"]["decision_space"])
+    with jobs._exercise(task, jobs._profile(profile_payload)) as lab:
+        try:
+            candidate = lab.validate_candidate(candidate)
+        except (LabError, ValueError) as error:
+            raise ServiceError(getattr(error, "code", "E_SCHEMA"), str(error)) from error
     strategy = candidate["strategy"]
     serving = strategy.get("serving") or {}
     deployments = strategy.get("deployments") or []
@@ -321,6 +340,11 @@ def compose(payload):
            "gpu_memory_utilization": serving.get("gpu_memory_utilization"),
            "chunked_prefill_tokens": serving.get("chunked_prefill_tokens"),
            "continuous_batching": serving.get("continuous_batching")}
+    if out["profile"] == native.PROFILE:
+        out.update(placement=deployments, gpus_used=sum(len(d["devices"]) for d in deployments),
+                   kv_budget_gib_per_gpu=serving["kv_budget_gib"],
+                   measured_on="Placement checked. Run design for per-GPU memory peaks and admission failures.")
+        return out
     try:
         from mlsys_sim.agent_catalog import _model, resolve_agent_device
         from mlsys_sim.schema import SimulationError
@@ -361,6 +385,7 @@ SERVICES = {"design": design, "workload": workload, "hardware": hardware, "compo
 
 
 def main(argv=None):
+    from .jobs import JobError
     argv = list(sys.argv[1:] if argv is None else argv)
     default_profile = None
     if len(argv) == 3 and argv[1] == "--profile":
@@ -374,7 +399,7 @@ def main(argv=None):
         if default_profile and isinstance(payload, dict) and not payload.get("profile"):
             payload["profile"] = default_profile
         result = SERVICES[argv[0]](payload)
-    except ServiceError as error:
+    except (ServiceError, LabError, JobError) as error:
         sys.stderr.write(f"{error.code}: {error}\n")
         return 2
     except ValueError as error:

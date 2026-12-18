@@ -169,7 +169,8 @@ def example_draft(root, data):
                     "E_SCHEMA", "Each change needs a parameter field and text value", 2)
             parts = change["field"].split(".")
             rule_path = ".".join([parts[0], *parts[2:]]) if parts[0] == "deployments" and len(parts) > 2 and parts[1].isdigit() else change["field"]
-            require(rule_path in task["decision_space"], "E_OUT_OF_SPACE", f"{change['field']} is not configurable in this task")
+            placement = rule_path == "deployments.devices" and len(parts) == 3 and parts[1].isdigit()
+            require(placement or rule_path in task["decision_space"], "E_OUT_OF_SPACE", f"{change['field']} is not configurable in this task")
             target = candidate["strategy"]
             for part in parts[:-1]:
                 if isinstance(target, list):
@@ -183,6 +184,9 @@ def example_draft(root, data):
                 value = json.loads(change["value"])
             except ValueError:
                 value = change["value"]
+            if placement:
+                require(isinstance(value, list) and value and all(isinstance(d, str) for d in value),
+                        "E_SCHEMA", "Device placement must be a JSON array of GPU IDs", 2)
             target[parts[-1]] = value
         if variant.get("rationale"):
             candidate["rationale"] = variant["rationale"]
@@ -304,10 +308,12 @@ class LabTools:
                     result = await asyncio.to_thread(exploration.session_view, self.root)
                     result = {"task": result["task"], "templates": result["templates"],
                               "draft_help": {"unchanged_examples": {"action": "draft", "template_ids": [result["templates"][0]["id"]], "title": "Your experiment name"},
-                                             "controlled_variants": "Use variants=[{template_id: an example ID, id: a new configuration ID, changes: [{field: a task parameter path, value: the new value as text}]}]. Deployment paths include an index, e.g. deployments.0.weight_precision.",
+                                             "controlled_variants": "Use variants=[{template_id: an example ID, id: a new configuration ID, changes: [{field: a task parameter path, value: the new value as text}]}]. Deployment paths include an index, e.g. deployments.0.weight_precision. When the task offers deployments.0.parallel.tp and deployments.0.parallel.pp, set deployments.0.devices to an ordered JSON array of replicas × TP × PP GPU IDs.",
                                              "custom_settings": "Copy complete candidate objects from templates into draft_json. Retain schema, id, infra, rationale and strategy. Use valid JSON; no comments or trailing commas.",
                                              "workloads": ["development", *result["overview"]["holdouts"]],
-                                             "note": "The draft remains editable. Use simulate on request; measure opens an in-chat confirmation. No CLI or file discovery is needed."},
+                                             "note": ("Local simulation only. Use simulate on request. The sandbox cannot measure these layouts."
+                                                      if result.get("simulation_only") else
+                                                      "The draft remains editable. Use simulate on request; measure opens an in-chat confirmation. No CLI or file discovery is needed.")},
                               **{key: value for key, value in result.items() if key not in {"task", "templates"}}}
                 return reading.encoded(await asyncio.to_thread(reading.preview, self.root, result)), result.get("ok") is False
             if exploratory and name in {"Write", "Edit", "AskUserQuestion"}:

@@ -26,6 +26,7 @@ class Pool(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     devices: list[Literal["gpu0", "gpu1", "gpu2", "gpu3"]] = Field(min_length=1, max_length=4)
     tp: int = Field(ge=1, le=4)
+    pp: int = Field(default=1, ge=1, le=4)
     weight_precision: Literal["BF16", "FP8", "INT4"]
     kv_precision: Literal["BF16", "FP8"]
     kv_budget_gib: int = Field(ge=1, le=48)
@@ -62,8 +63,9 @@ def make_plan(split, config, task=TASK):
     for pool in pools:
         settings = Pool.model_validate(config[pool["model_id"]])
         devices = settings.devices
-        if len(set(devices) - used) != len(devices) or len(devices) % settings.tp:
-            raise ValueError("Each replica needs a complete, exclusive TP group")
+        width = settings.tp * settings.pp
+        if len(set(devices) - used) != len(devices) or len(devices) % width:
+            raise ValueError("Each replica needs a complete, exclusive TP × PP group")
         used.update(devices)
         exp = pool["experiment"]
         infra = exp["infra"]
@@ -71,7 +73,8 @@ def make_plan(split, config, task=TASK):
         strategy = exp["strategy"]
         strategy.update(
             tensor_parallel_size=settings.tp,
-            replicas=len(devices) // settings.tp,
+            pipeline_parallel_size=settings.pp,
+            replicas=len(devices) // width,
             max_active_requests=settings.max_concurrency,
             max_batch_size=max(8, settings.max_concurrency),
             prefill_chunk_tokens=settings.chunked_prefill_tokens,

@@ -70,6 +70,12 @@ class Parallel(BaseModel):
     kind: Literal["none", "tp", "pp"] = "none"
     degree: int = Field(default=1, ge=1)
 
+    @property
+    def width(self):
+        if self.kind == "none" and self.degree != 1:
+            raise ValueError("No parallelism requires degree 1")
+        return self.degree
+
 
 class Deployment(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
@@ -101,11 +107,31 @@ class Strategy(BaseModel):
     speculative: bool = False
 
 
+class NativeParallel(BaseModel):
+    """Independent axes for native experiments. The v1 HTTP model stays single-axis."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    tp: int = Field(ge=1, le=8)
+    pp: int = Field(ge=1, le=8)
+
+    @property
+    def width(self):
+        return self.tp * self.pp
+
+
+class NativeDeployment(Deployment):
+    parallel: NativeParallel
+    replicas: int = Field(default=1, ge=1, le=8, strict=True)
+
+
+class NativeStrategy(Strategy):
+    deployments: list[NativeDeployment] = Field(min_length=1)
+
+
 class Candidate(Contract):
     id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,47}$")
     infra: str
     rationale: str
-    strategy: Strategy
+    strategy: Strategy | NativeStrategy
 
 
 class Plan(Contract):
@@ -151,7 +177,7 @@ class RunSpec(Contract):
     candidate_id: str
     workload: dict[str, Any]
     infra: dict[str, Any]
-    strategy: Strategy
+    strategy: Strategy | NativeStrategy
     evaluation: dict[str, Any]
     execution: dict[str, Any]
 

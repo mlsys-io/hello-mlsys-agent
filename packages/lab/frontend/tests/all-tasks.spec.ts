@@ -1,6 +1,7 @@
 import { test as base, expect, type Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
@@ -8,9 +9,10 @@ type ReviewServer = { url: string; directory: string };
 const reviewRoot = resolve('../workspaces/all-tasks-review/offline');
 
 // A separate course keeps complete histories independent of other UI tests.
-const test = base.extend<{}, { reviewServer: ReviewServer }>({
+const test = base.extend<{}, { reviewServer: ReviewServer; native: boolean }>({
+  native: [false, { scope: 'worker', option: true }],
   reviewServer: [
-    async ({}, use) => {
+    async ({ native }, use) => {
       await mkdir(reviewRoot, { recursive: true });
       const directory = await mkdtemp(resolve(reviewRoot, 'course-'));
       const reservation = createServer();
@@ -27,7 +29,7 @@ const test = base.extend<{}, { reviewServer: ReviewServer }>({
           '--agent',
           'fake',
           '--simulator',
-          'fixture',
+          ...(native ? ['mlsys', '--simulator-profile', 'native-w7900d-v1'] : ['fixture']),
           '--no-browser',
           '--no-opening',
           '--port',
@@ -71,6 +73,47 @@ const test = base.extend<{}, { reviewServer: ReviewServer }>({
     { scope: 'worker' },
   ],
   baseURL: async ({ reviewServer }, use) => use(reviewServer.url),
+});
+
+const nativeTest = test.extend({ native: true });
+nativeTest.describe('W7900D on the in-tree simulator', () => {
+  nativeTest.skip(!existsSync('../../simulator/examples'), 'Requires the simulator checkout');
+
+  nativeTest(
+    'edit both axes, save, and execute two complete replica groups',
+    async ({ page, request }) => {
+      const opened = await (await request.post('/api/sessions', { data: { task: '9.2' } })).json();
+      expect(opened.ok).toBe(true);
+      await page.goto(`/#/${opened.session}/runs`);
+      await page.locator('.manual-setup > summary').click();
+      await page.locator('.manual-setup').getByRole('button', { name: 'Configure a run' }).click();
+      await page.getByLabel('Tensor parallelism (TP)').selectOption('2');
+      await page.getByLabel('Pipeline parallelism (PP)').fill('2');
+      await page.getByLabel('Replicas', { exact: true }).fill('2');
+      await expect(page.locator('.rank-groups')).toContainText('gpu4 + gpu5 → gpu6 + gpu7');
+      await page.getByLabel('gpu7').uncheck();
+      await expect(page.getByText(/Selected 7 of 8 required GPUs/)).toBeVisible();
+      await page.getByLabel('gpu7').check();
+      await page.getByRole('button', { name: 'Save draft' }).click();
+      await expect(page.getByText('Draft saved', { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(page.locator('.rank-groups')).toContainText('gpu0 + gpu1 → gpu2 + gpu3');
+      await expect(page.getByRole('button', { name: 'Arrange measurement' })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Run simulations' }).click();
+      await page.getByRole('button', { name: 'Start simulations' }).click();
+      await expect(
+        page.locator('.runs-table').getByText('Completed', { exact: true }),
+      ).toBeVisible();
+      await page.locator('.runs-table .row-link').click();
+      await page.getByRole('button', { name: 'View configuration' }).click();
+      await expect(page.getByText(/Tensor parallelism \(TP\)/).first()).toBeVisible();
+      await expect(page.getByText(/Pipeline parallelism \(PP\)/).first()).toBeVisible();
+      await expect(page.locator('.rank-groups')).toContainText('gpu4 + gpu5 → gpu6 + gpu7');
+      await page.getByRole('button', { name: 'Requests', exact: true }).click();
+      await page.locator('.request-row').first().click();
+      await expect(page.getByText(/Replica 1 · gpu0, gpu1, gpu2, gpu3/)).toBeVisible();
+    },
+  );
 });
 
 const scenarios = [

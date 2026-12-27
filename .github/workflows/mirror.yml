@@ -22,7 +22,7 @@ concurrency:
 jobs:
   push:
     if: github.repository == 'mlsys-io/hello-mlsys-agent'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 10
     strategy:
       fail-fast: false

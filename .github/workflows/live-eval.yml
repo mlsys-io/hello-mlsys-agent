@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   live:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 30
     env:
       QWEN38_BASE_URL: ${{ secrets.QWEN38_BASE_URL }}

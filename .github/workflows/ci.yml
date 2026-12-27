@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   simulator:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
@@ -32,7 +32,7 @@ jobs:
       - run: python -m compileall -q mlsys_sim tests scripts
 
   simulator-quality:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 10
     defaults:
       run:
@@ -52,7 +52,7 @@ jobs:
       - run: python scripts/verify_distribution.py
 
   lab:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -80,7 +80,7 @@ jobs:
 
   calibration:
     # The simulator improvement loop: its tests, and the committed ledger, datasets and Profiles intact.
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -93,7 +93,7 @@ jobs:
 
   lab-standalone:
     # The lab is mirrored to its own repo, so it must still install without the workspace.
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -117,7 +117,7 @@ jobs:
 
   mirror-dryrun:
     # Fails when a mirror has commits this repo lacks (fix: scripts/mirror/absorb-upstream.sh).
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

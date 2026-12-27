@@ -20,7 +20,7 @@ env:
 jobs:
   image:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/sandbox-rocm-v')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -58,7 +58,7 @@ jobs:
   # :sha-<commit> (never sandbox-v*, which is the CUDA image).
   rocm:
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/sandbox-rocm-v')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       ROCM_IMAGE: ghcr.io/mlsys-io/hello-mlsys-agent-sandbox-rocm

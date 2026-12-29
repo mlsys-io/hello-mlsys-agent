@@ -1,0 +1,16 @@
+{
+  "check": {
+    "simulator": "cd packages/simulator && pip install -q . && python3 -m unittest discover -s tests",
+    "quality": "cd packages/simulator && pip install -q -r requirements-dev.txt && python3 -m ruff check . && python3 -m mypy mlsys_sim && node --check mlsys_sim/web_assets/app.js",
+    "lab": {
+      "run": "pip install -q uv && uv sync -q --all-packages --extra dev --extra web --extra agent --extra simulator --locked && packages/lab/scripts/verify-cli.sh",
+      "size": "c4m8",
+      "minutes": 25
+    },
+    "calibration": {
+      "run": "pip install -q uv && uv sync -q --all-packages --extra dev --extra simulator --locked && uv run --no-sync python -m pytest -q tests",
+      "size": "c4m8",
+      "minutes": 25
+    }
+  }
+}

@@ -27,7 +27,7 @@ jobs:
   image:
     if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/sandbox-rocm-v') || inputs.image == 'cuda' || inputs.image == 'both'
     runs-on: ${{ (vars.SBX_CI == 'on' && github.event_name != 'pull_request') && 'sbx-hello-mlsys-agent' || 'ubuntu-latest' }}
-    timeout-minutes: 45
+    timeout-minutes: 85 # the build takes about 36, a release also pushes 46 GB; the sandbox itself ends at 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

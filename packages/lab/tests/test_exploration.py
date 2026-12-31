@@ -525,7 +525,8 @@ def test_workbench_api_is_usable_without_a_model(workspace_path):
         assert web.get("/api/workbench/tasks/9.2").json()["runs"]
         assert 'workbench/assets/' in web.get("/").text
         assert 'app.js' in web.get("/classic").text
-        assert not web.get(f"/api/sessions/{session}/chat").json()["entries"]
+        # The notice that the simulation finished may already be there; nothing else may be, as no model was asked.
+        assert all(entry["role"] == "notice" for entry in web.get(f"/api/sessions/{session}/chat").json()["entries"])
 
 
 @pytest.mark.parametrize("decision", ["allow", "deny", "followup", "changed", "interrupt"])
